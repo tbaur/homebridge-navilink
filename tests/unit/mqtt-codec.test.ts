@@ -271,3 +271,45 @@ describe('return code helpers', () => {
     expect(isSubscribeFailure(0x01)).toBe(false)
   })
 })
+
+describe('PacketDecoder with heavy fragmentation', () => {
+  it('reassembles a large packet delivered one byte at a time', () => {
+    // Every split point, including both bytes of the length field. The
+    // decoder keeps fragments as a list and joins them once.
+    const decoder = new PacketDecoder()
+    const payload = 'x'.repeat(20_000)
+    const whole = encodePublish({ topic: 'cmd/1/a/res/channelstatus', payload, qos: 0 })
+
+    const packets: ReturnType<PacketDecoder['push']> = []
+    for (const byte of whole) {
+      packets.push(...decoder.push(Uint8Array.of(byte)))
+    }
+
+    expect(packets).toHaveLength(1)
+    const publish = packets[0] as PublishPacket
+    expect(publish.topic).toBe('cmd/1/a/res/channelstatus')
+    expect(Buffer.from(publish.payload).toString('utf8')).toBe(payload)
+    expect(decoder.pending).toBe(0)
+  })
+
+  it('keeps the start of the next packet when one frame ends a packet and begins another', () => {
+    const decoder = new PacketDecoder()
+    const first = encodePublish({ topic: 'a', payload: 'one', qos: 0 })
+    const second = encodePublish({ topic: 'b', payload: 'two', qos: 0 })
+    const stream = Uint8Array.from([...first, ...second])
+
+    const fromFirst = decoder.push(stream.subarray(0, first.length + 2))
+    const fromSecond = decoder.push(stream.subarray(first.length + 2))
+
+    expect(fromFirst.map((packet) => (packet as PublishPacket).topic)).toEqual(['a'])
+    expect(fromSecond.map((packet) => (packet as PublishPacket).topic)).toEqual(['b'])
+  })
+
+  it('rejects an oversized packet as soon as its length is known', () => {
+    const decoder = new PacketDecoder()
+    // PUBLISH with a remaining length of 300 000, and no body yet.
+    const header = Uint8Array.from([PacketType.PUBLISH << 4, ...encodeRemainingLength(300_000)])
+
+    expect(() => decoder.push(header)).toThrow(ProtocolError)
+  })
+})

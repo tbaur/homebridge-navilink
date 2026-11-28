@@ -417,9 +417,16 @@ function decodeBody(type: number, flags: number, body: Uint8Array): DecodedPacke
  * length field itself. A decoder that assumed one frame is one packet works
  * perfectly on a quiet connection and corrupts under load, which is the worst
  * possible failure schedule.
+ *
+ * Received bytes are kept as a list of chunks and joined only once a whole
+ * packet is present. Joining on every arrival would copy a large packet's
+ * prefix again for each fragment, which is quadratic in the number of
+ * fragments.
  */
 export class PacketDecoder {
-  private buffer: Uint8Array = new Uint8Array(0)
+  private chunks: Uint8Array[] = []
+
+  private length = 0
 
   /**
    * Add received bytes and return every complete packet now available.
@@ -429,53 +436,98 @@ export class PacketDecoder {
    * way to resynchronise, because MQTT has no frame delimiter to scan for.
    */
   push(chunk: Uint8Array): DecodedPacket[] {
-    this.buffer = this.buffer.length === 0
-      ? chunk
-      : concat(this.buffer, chunk)
+    if (chunk.length > 0) {
+      this.chunks.push(chunk)
+      this.length += chunk.length
+    }
 
     const packets: DecodedPacket[] = []
-    let offset = 0
-
     for (;;) {
-      const header = this.buffer[offset]
+      // The fixed header is at most five bytes: the type byte and a varint
+      // of up to four. Only those are joined to read it.
+      const head = this.peek(Math.min(5, this.length))
+      const header = head[0]
       if (header === undefined) {
         break
       }
-      const length = readRemainingLength(this.buffer, offset + 1)
-      if (length === undefined) {
+      const remaining = readRemainingLength(head, 1)
+      if (remaining === undefined) {
         break
       }
-      if (length.value > MAX_PACKET_BYTES) {
+      if (remaining.value > MAX_PACKET_BYTES) {
         throw new ProtocolError(
-          `packet of ${length.value} bytes exceeds the ${MAX_PACKET_BYTES} byte limit`,
+          `packet of ${remaining.value} bytes exceeds the ${MAX_PACKET_BYTES} byte limit`,
         )
       }
-      const start = offset + 1 + length.bytes
-      const end = start + length.value
-      if (end > this.buffer.length) {
+      const headerBytes = 1 + remaining.bytes
+      const total = headerBytes + remaining.value
+      if (this.length < total) {
         break
       }
-      packets.push(decodeBody(header >> 4, header & 0x0F, this.buffer.subarray(start, end)))
-      offset = end
-    }
-
-    // Retained rather than copied when nothing was consumed, so a large packet
-    // arriving in many small frames does not re-copy its prefix each time.
-    if (offset > 0) {
-      this.buffer = this.buffer.subarray(offset)
+      const bytes = this.take(total)
+      packets.push(decodeBody(header >> 4, header & 0x0F, bytes.subarray(headerBytes)))
     }
     return packets
   }
 
   /** Bytes held pending the rest of a packet. Exposed for tests and diagnostics. */
   get pending(): number {
-    return this.buffer.length
+    return this.length
   }
-}
 
-function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
-  const merged = new Uint8Array(left.length + right.length)
-  merged.set(left, 0)
-  merged.set(right, left.length)
-  return merged
+  /** The first `count` bytes, without consuming them. */
+  private peek(count: number): Uint8Array {
+    const first = this.chunks[0]
+    if (first === undefined || count === 0) {
+      return new Uint8Array(0)
+    }
+    if (first.length >= count) {
+      return first.subarray(0, count)
+    }
+    return this.copyOut(count, false)
+  }
+
+  /** Remove and return the first `count` bytes. Copies only when they span chunks. */
+  private take(count: number): Uint8Array {
+    const first = this.chunks[0]
+    if (first !== undefined && first.length >= count) {
+      if (first.length === count) {
+        this.chunks.shift()
+      } else {
+        this.chunks[0] = first.subarray(count)
+      }
+      this.length -= count
+      return first.subarray(0, count)
+    }
+    return this.copyOut(count, true)
+  }
+
+  /** Copy `count` bytes from the front of the chunk list, optionally consuming them. */
+  private copyOut(count: number, consume: boolean): Uint8Array {
+    const out = new Uint8Array(count)
+    let written = 0
+    let index = 0
+    while (written < count) {
+      const chunk = this.chunks[index]
+      if (chunk === undefined) {
+        break
+      }
+      const used = Math.min(chunk.length, count - written)
+      out.set(chunk.subarray(0, used), written)
+      written += used
+      if (consume) {
+        if (used === chunk.length) {
+          this.chunks.shift()
+        } else {
+          this.chunks[0] = chunk.subarray(used)
+        }
+      } else {
+        index += 1
+      }
+    }
+    if (consume) {
+      this.length -= written
+    }
+    return out
+  }
 }
