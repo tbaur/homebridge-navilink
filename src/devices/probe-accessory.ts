@@ -105,13 +105,12 @@ export class ProbeAccessory extends BaseAccessory {
     const { Characteristic } = this.host.hap
     const value = observation[FIELD_BY_KIND[this.kind]]
     const native = typeof value === 'number' ? value : undefined
+    // StatusActive is the honest "nothing here" flag, and unlike an error it is
+    // a value, so a change is pushed to every paired controller.
     this.publish(this.service, Characteristic.StatusActive, native !== undefined)
     if (native === undefined) {
+      // `readCelsius` refuses while the probe reports nothing: No Response.
       this.warnAbsent()
-      this.markUnavailable()
-      // StatusActive is the honest "nothing here" flag; keep it after the
-      // temperature characteristic has been greyed.
-      this.publish(this.service, Characteristic.StatusActive, false)
       return
     }
     this.publish(

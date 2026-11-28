@@ -21,6 +21,7 @@ import {
   characteristics,
   FakeHapStatusError,
   harness,
+  type FakeAccessory,
   initFrom,
   observation,
   type Harness,
@@ -357,5 +358,61 @@ describe('accessory information', () => {
     // A second service would be unbound to any handler, and the user's room
     // assignment lives on the first.
     expect(switches).toHaveLength(1)
+  })
+})
+
+describe('an outage or absent hardware', () => {
+  /** True when any characteristic on any service was handed a HAP error. */
+  function anyErrorPushed(built: Harness): boolean {
+    // The harness builds a FakeAccessory and hands it over typed as HAP's.
+    const accessory = built.accessory as unknown as FakeAccessory
+    return accessory.services.some((service) => service.characteristics.some((characteristic) => (
+      characteristic.updates.some((value) => value instanceof FakeHapStatusError)
+    )))
+  }
+
+  it('pushes no error into a characteristic, including Name, when the appliance goes away', () => {
+    // HAP sends no event for an error, so pushing one changes nothing a
+    // controller sees. On Name, which has no read handler, it did change
+    // something: every later read of the name failed, and HAP answered the
+    // accessory database with an empty one, until Homebridge restarted.
+    const built = harness({ kind: 'power', displayName: 'Boiler Power', observation: observation() })
+    const accessory = new PowerAccessory(initFrom(built))
+    built.setObservation(undefined)
+    accessory.noteUnreachable(new Error('gone'))
+
+    expect(anyErrorPushed(built)).toBe(false)
+    expect(() => built.service('Switch').getCharacteristic(characteristics.On).read())
+      .toThrow(FakeHapStatusError)
+  })
+
+  it('leaves a probe that reports nothing as No Response with StatusActive off', () => {
+    const built = harness({
+      kind: 'outdoor',
+      displayName: 'Boiler Outdoor',
+      observation: observation({ outdoor: undefined }),
+    })
+    const accessory = new ProbeAccessory({ ...initFrom(built), kind: 'outdoor' })
+    accessory.applyObservation(observation({ outdoor: undefined }), 'push')
+    const sensor = built.service('TemperatureSensor')
+
+    expect(anyErrorPushed(built)).toBe(false)
+    expect(sensor.lastValue(characteristics.StatusActive)).toBe(false)
+    expect(() => sensor.getCharacteristic(characteristics.CurrentTemperature).read())
+      .toThrow(FakeHapStatusError)
+  })
+
+  it('leaves a recirculation switch with no pump as No Response, without pushing an error', () => {
+    const built = harness({
+      kind: 'recirculation',
+      displayName: 'Boiler Recirculation',
+      observation: observation({ recirculationEquipped: false }),
+    })
+    const accessory = new RecirculationAccessory(initFrom(built))
+    accessory.applyObservation(observation({ recirculationEquipped: false }), 'push')
+
+    expect(anyErrorPushed(built)).toBe(false)
+    expect(() => built.service('Switch').getCharacteristic(characteristics.On).read())
+      .toThrow(FakeHapStatusError)
   })
 })

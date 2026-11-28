@@ -11,7 +11,9 @@
  * code.
  *
  * **Never invent a reading.** If the appliance has not been heard from, a read
- * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. It is
+ * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. HAP
+ * sends no event for an error, so a controller learns this on its next read;
+ * the read handlers are the whole mechanism, and there is nothing to push. It is
  * tempting to return the last value, or a plausible default, so the Home app
  * looks tidy. Both are worse than a grey tile: an automation cannot tell a
  * remembered 49 °C from a current one, and this plugin drives a gas appliance.
@@ -42,8 +44,15 @@ import {
   HOMEKIT_WRITE_BUDGET_MS,
   MANUFACTURER,
 } from '../settings'
-import type { AccessoryContext, ChannelObservation, RefreshReason } from '../types'
-import { describeError, forLog, raceTimeout, TIMED_OUT } from '../utils'
+import type { ChannelObservation, RefreshReason } from '../types'
+import {
+  describeError,
+  forLog,
+  raceTimeout,
+  readContextScale,
+  TIMED_OUT,
+  updateAccessoryContext,
+} from '../utils'
 import type { AccessoryHost, AccessoryInit } from './host'
 
 /** A concrete HAP service class, such as `Service.Thermostat`. */
@@ -96,13 +105,19 @@ export abstract class BaseAccessory {
     }
   }
 
-  /** Report that the appliance can no longer be heard from. */
+  /**
+   * Report that the appliance can no longer be heard from.
+   *
+   * Nothing is pushed to HomeKit: HAP has no event for an error. The session
+   * has already dropped the observation, so every read handler now refuses,
+   * and that is what a controller sees on its next read. A subclass that
+   * holds state of its own (an optimistic setpoint) clears it here.
+   */
   noteUnreachable(error: unknown): void {
     if (this.stopped) {
       return
     }
     this.host.log.debug(`${forLog(this.displayName)}: unreachable: ${describeError(error)}`)
-    this.markUnavailable()
   }
 
   /** Release anything held. After this the accessory ignores every update. */
@@ -149,7 +164,7 @@ export abstract class BaseAccessory {
     const started = work()
     // Attached before the race so a later rejection cannot become an unhandled
     // rejection once the race has moved on without it.
-    const settled = started.catch((error: unknown) => {
+    started.catch((error: unknown) => {
       this.host.log.warn(
         `${forLog(this.displayName)}: ${label} failed: ${describeError(error)}`,
       )
@@ -159,7 +174,6 @@ export abstract class BaseAccessory {
       this.host.log.debug(
         `${forLog(this.displayName)}: ${label} still in flight after ${HOMEKIT_WRITE_BUDGET_MS}ms`,
       )
-      void settled
     }
   }
 
@@ -232,8 +246,7 @@ export abstract class BaseAccessory {
     if (input.firmware !== undefined && Characteristic.HardwareRevision !== undefined) {
       this.publish(service, Characteristic.HardwareRevision, input.firmware)
     }
-    const context = this.accessory.context as AccessoryContext
-    context.model = input.model
+    updateAccessoryContext(this.accessory, { model: input.model })
   }
 
   /**
@@ -261,33 +274,11 @@ export abstract class BaseAccessory {
     reason: RefreshReason,
   ): void
 
-  /**
-   * Report No Response immediately.
-   *
-   * HAP only greys a tile when a read throws or a characteristic is updated
-   * with {@link HapStatusError}. The session has already dropped the
-   * observation, so the next GET would fail; this makes the tile follow now.
-   */
-  protected markUnavailable(): void {
-    const { HapStatusError, HAPStatus } = this.host.api.hap
-    const error = new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE)
-    const infoUuid = this.host.hap.Service.AccessoryInformation.UUID
-    for (const service of this.accessory.services) {
-      if (service.UUID === infoUuid) {
-        continue
-      }
-      for (const characteristic of service.characteristics) {
-        characteristic.updateValue(error)
-      }
-    }
-  }
-
   /** Keep the last observed scale so a restart can honour display units. */
   private persistScale(scale: ChannelObservation['scale']): void {
-    const context = this.accessory.context as AccessoryContext
-    if (context.scale === scale) {
+    if (readContextScale(this.accessory.context) === scale) {
       return
     }
-    context.scale = scale
+    updateAccessoryContext(this.accessory, { scale })
   }
 }

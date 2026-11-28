@@ -17,12 +17,15 @@ import { SpaceHeatingAccessory } from '../../src/devices/heating-accessory'
 import {
   characteristics,
   FakeHapStatusError,
+  type FakeCharacteristic,
   harness,
   initFrom,
   observation,
   SERVICE_COMMUNICATION_FAILURE,
   type Harness,
 } from '../helpers/hap'
+
+const DEVICE_ID = 'a1b2c3d4e5f6:1'
 
 /** Let the coalescing timer fire and its async send settle. */
 async function flushCoalesce(): Promise<void> {
@@ -561,5 +564,77 @@ describe('setting a temperature before the appliance has said what it accepts', 
     await flushCoalesce()
     expect(built.control.dhwSetpoint).toEqual([])
     expect(built.log.calls.some((line) => line.includes('no limits yet'))).toBe(true)
+  })
+})
+
+describe('the setpoint shown while a write is settling', () => {
+  /** A DHW thermostat wired the way the platform wires it: post-set comes back. */
+  function wired(): { built: Harness; accessory: DomesticHotWaterAccessory } {
+    const made = dhw()
+    made.built.loopback(made.accessory)
+    return made
+  }
+
+  function target(built: Harness): FakeCharacteristic {
+    return built.service('Thermostat').getCharacteristic(characteristics.TargetTemperature)
+  }
+
+  it('shows what the appliance will hold once the write is sent', async () => {
+    const { built } = wired()
+    await target(built).write(49)
+    await flushCoalesce()
+    // 49 °C snaps to 120 °F, which is 48.9 °C.
+    expect(target(built).read()).toBe(48.9)
+  })
+
+  it('stops showing a setpoint once the appliance goes away', async () => {
+    // The dragged-to value used to be set again after the post-set frame had
+    // cleared it, and a read answered with it before checking for the
+    // appliance at all, so the tile kept a setpoint through an outage.
+    const { built, accessory } = wired()
+    await target(built).write(49)
+    await flushCoalesce()
+    built.setObservation(undefined)
+    accessory.noteUnreachable(new Error('gone'))
+
+    expect(() => target(built).read()).toThrow(FakeHapStatusError)
+  })
+
+  it('does not show a value dragged to while the appliance is out of reach', async () => {
+    const { built, accessory } = wired()
+    await target(built).write(52)
+    accessory.noteUnreachable(new Error('gone'))
+    built.setObservation(undefined)
+    expect(() => target(built).read()).toThrow(FakeHapStatusError)
+  })
+
+  it('keeps settling until the last of two overlapping writes has landed', async () => {
+    const { built, accessory } = wired()
+    const pending: (() => void)[] = []
+    const intent = built.host.control(DEVICE_ID)
+    built.host.control = () => ({
+      ...intent,
+      setDomesticHotWaterSetpoint: () => new Promise<void>((resolve) => {
+        pending.push(resolve)
+      }),
+    })
+
+    await target(built).write(49)
+    await flushCoalesce()
+    await target(built).write(52)
+    await flushCoalesce()
+    expect(pending).toHaveLength(2)
+
+    // The first write lands; the second is still in flight.
+    pending[0]?.()
+    await flushCoalesce()
+    const before = target(built).updates.length
+    // A push carrying the appliance's old setpoint must not undo the second.
+    accessory.applyObservation(observation({ dhwSetpoint: 110 }), 'push')
+    const pushed = target(built).updates.slice(before)
+    expect(pushed).not.toContain(43.3)
+
+    pending[1]?.()
+    await flushCoalesce()
   })
 })

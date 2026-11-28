@@ -38,7 +38,7 @@ import type {
 } from 'homebridge'
 
 import { formatFamily } from './api/channel'
-import { accessoryIdentityKey, hasAccessoryIdentity } from './api/identity'
+import { accessoryIdentityKey, hasAccessoryIdentity, parseDeviceId } from './api/identity'
 import {
   Command,
   dhwSetpointControl,
@@ -79,7 +79,6 @@ import type {
   AccessoryKind,
   ChannelObservation,
   DiagnosticsSnapshot,
-  NaviLinkPlatformConfig,
   RefreshReason,
   ResolvedAccessory,
   ResolvedDevice,
@@ -90,6 +89,7 @@ import {
   ControlRejectedError,
   describeError,
   forLog,
+  labelAppliance,
   MQTT_CHANNEL,
   parseAccessoryContext,
   resolveAccessories,
@@ -139,8 +139,6 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
   /** The missing-storage warning is once per process. */
   private hasWarnedMissingSignalStorage = false
 
-  private readonly platformConfig: NaviLinkPlatformConfig
-
   private readonly diagnostics: DiagnosticsCollector
 
   private diagnosticsTimer: ReturnType<typeof setInterval> | undefined
@@ -155,16 +153,18 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
 
   private lastOutageWarnAt = 0
 
+  /** Appliances that went quiet while the broker stayed up, until they report again. */
+  private readonly staleDevices = new Set<string>()
+
   constructor(log: Logging, config: PlatformConfig, api: API) {
     this.log = log
     this.api = api
     this.Service = api.hap.Service
     this.Characteristic = api.hap.Characteristic
     this.pluginVersion = readPluginVersion(log)
-    this.platformConfig = config as NaviLinkPlatformConfig
     this.diagnostics = new DiagnosticsCollector({
       pluginVersion: this.pluginVersion,
-      config: this.platformConfig,
+      config,
     })
 
     const result = validateConfig(config)
@@ -191,7 +191,9 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
     const account = result.account
     api.on('didFinishLaunching', () => this.start(account, result.devices))
     api.on('shutdown', () => {
-      void this.stop()
+      this.stop().catch((error: unknown) => {
+        this.log.debug(`shutdown did not finish cleanly: ${describeError(error)}`)
+      })
     })
   }
 
@@ -503,6 +505,7 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
     reason: RefreshReason,
   ): void {
     this.noteCloudReachable()
+    this.noteDeviceReporting(deviceId)
     const model = this.modelFor(deviceId)
     const firmware = this.session?.firmwareFor(deviceId)
     for (const handler of this.handlers.values()) {
@@ -539,13 +542,39 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
     }
   }
 
-  /** One appliance has gone quiet while the broker is still connected. */
+  /**
+   * One appliance has gone quiet while the broker is still connected.
+   *
+   * Said once, at warn, with a matching line when it reports again. Without
+   * it the tiles go to No Response and the log says nothing above debug,
+   * which is the hardest kind of failure to report.
+   */
   private markDeviceUnreachable(deviceId: string): void {
+    if (!this.staleDevices.has(deviceId)) {
+      this.staleDevices.add(deviceId)
+      this.log.warn(`${this.labelFor(deviceId)}: not reporting; No Response until it does`)
+    }
     for (const handler of this.handlers.values()) {
       if (handler.deviceId === deviceId) {
         handler.noteUnreachable(new Error('the appliance has not reported recently'))
       }
     }
+  }
+
+  /** The other half of {@link markDeviceUnreachable}. */
+  private noteDeviceReporting(deviceId: string): void {
+    if (this.staleDevices.delete(deviceId)) {
+      this.log.info(`${this.labelFor(deviceId)}: reporting again`)
+    }
+  }
+
+  /** The configured name for a log line, or a masked gateway if there is none. */
+  private labelFor(deviceId: string): string {
+    const name = this.devices.get(deviceId)?.name
+    if (name !== undefined) {
+      return forLog(name)
+    }
+    return labelAppliance({ mac: parseDeviceId(deviceId)?.mac ?? '' })
   }
 
   /**
@@ -565,10 +594,6 @@ export class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
   }
 
   // --- AccessoryHost ----------------------------------------------------------
-
-  deviceFor(deviceId: string): ResolvedDevice | undefined {
-    return this.devices.get(deviceId)
-  }
 
   observationFor(deviceId: string): ChannelObservation | undefined {
     return this.disabled ? undefined : this.session?.observationFor(deviceId)

@@ -167,3 +167,37 @@ describe('DiagnosticsCollector', () => {
     expect(collector().percentile(95)).toBe(0)
   })
 })
+
+describe('the configuration echo', () => {
+  it('echoes only fields that have the right type, whatever the file holds', () => {
+    // The block is raw configuration. A hand-edited file can put anything
+    // anywhere, and the echo must neither throw nor repeat it.
+    const snap = new DiagnosticsCollector({
+      pluginVersion: '0.1.1',
+      config: { options: 'not an object', devices: 'not a list', password: 'hunter2' },
+      now: () => 1_700_000_000_000,
+    }).snapshot('diagnostics.start', readers())
+
+    expect(snap.config).toEqual({
+      diagnosticsInterval: 0,
+      statusIntervalSec: null,
+      structuredLogs: false,
+      readOnly: false,
+      allowPowerOff: false,
+      pagerdutySignals: false,
+      accessoryPrefix: false,
+      devices: 0,
+    })
+    expect(JSON.stringify(snap)).not.toContain('hunter2')
+  })
+
+  it('survives a configuration that is not an object at all', () => {
+    const snap = new DiagnosticsCollector({
+      pluginVersion: '0.1.1',
+      config: undefined,
+      now: () => 1_700_000_000_000,
+    }).snapshot('diagnostics.start', readers())
+
+    expect(snap.config).toEqual(expect.objectContaining({ devices: 0 }))
+  })
+})

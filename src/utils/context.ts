@@ -21,15 +21,39 @@ import type { PlatformAccessory } from 'homebridge'
 import { DEFAULT_MODEL } from '../settings'
 import type { AccessoryContext, ResolvedAccessory } from '../types'
 import { isAccessoryKind } from '../types'
+import { asRecord } from './records'
 import { newAccessorySerialNumber } from './serial'
+import type { TemperatureScale } from './temperature'
+
+/**
+ * The scale a cached context last recorded, if it recorded a valid one.
+ *
+ * Read on every status frame and on display-unit reads, so it narrows the one
+ * field rather than parsing (and minting a serial number for) the whole
+ * context.
+ */
+export function readContextScale(value: unknown): TemperatureScale | undefined {
+  const scale = asRecord(value)?.scale
+  return scale === 'celsius' || scale === 'fahrenheit' ? scale : undefined
+}
+
+/**
+ * Write fields into an accessory's persisted context.
+ *
+ * The one place a typed patch meets Homebridge's untyped context object, so
+ * no caller needs a cast to write it.
+ */
+export function updateAccessoryContext(
+  accessory: PlatformAccessory,
+  patch: Partial<AccessoryContext>,
+): void {
+  Object.assign(accessory.context, patch)
+}
 
 /** A cached context, or undefined when it is unusable. */
 export function parseAccessoryContext(value: unknown): AccessoryContext | undefined {
-  if (typeof value !== 'object' || value === null) {
-    return undefined
-  }
-  const context = value as Partial<AccessoryContext>
-  if (!isAccessoryKind(context.kind) || typeof context.deviceId !== 'string') {
+  const context = asRecord(value)
+  if (context === undefined || !isAccessoryKind(context.kind) || typeof context.deviceId !== 'string') {
     return undefined
   }
   const parsed: AccessoryContext = {
@@ -46,8 +70,9 @@ export function parseAccessoryContext(value: unknown): AccessoryContext | undefi
       : newAccessorySerialNumber(),
     adoptedLegacyUuid: context.adoptedLegacyUuid === true,
   }
-  if (context.scale === 'celsius' || context.scale === 'fahrenheit') {
-    parsed.scale = context.scale
+  const scale = readContextScale(context)
+  if (scale !== undefined) {
+    parsed.scale = scale
   }
   return parsed
 }
@@ -75,6 +100,6 @@ export function bindAccessoryContext(input: {
   if (existing?.scale !== undefined) {
     context.scale = existing.scale
   }
-  Object.assign(accessory.context as Record<string, unknown>, context)
+  updateAccessoryContext(accessory, context)
   return context
 }

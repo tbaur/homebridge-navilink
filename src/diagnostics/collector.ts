@@ -23,9 +23,9 @@ import type {
   DeviceGauges,
   DiagnosticsSnapshot,
   MqttTransportState,
-  NaviLinkPlatformConfig,
   SessionMetrics,
 } from '../types'
+import { asRecord } from '../utils/records'
 
 /** Maximum number of recent request latencies retained for percentile math. */
 const LATENCY_WINDOW = 200
@@ -55,7 +55,8 @@ export interface DiagnosticsReaders {
 
 interface CollectorOptions {
   pluginVersion: string
-  config: NaviLinkPlatformConfig
+  /** The raw platform block, before validation. Narrowed here, field by field. */
+  config: unknown
   now?: () => number
 }
 
@@ -316,18 +317,27 @@ export class DiagnosticsCollector implements SessionMetrics {
   }
 }
 
-/** Credentials and appliance names stay out of the snapshot echo. */
-function redactConfig(config: NaviLinkPlatformConfig): Record<string, unknown> {
-  const options = config.options
+/**
+ * Credentials and appliance names stay out of the snapshot echo.
+ *
+ * The block is raw configuration, so each field is echoed only when it has
+ * the type it should, rather than whatever a hand-edited file put there.
+ */
+function redactConfig(config: unknown): Record<string, unknown> {
+  const platform = asRecord(config)
+  const options = asRecord(platform?.options)
+  const numberOr = <T>(value: unknown, fallback: T): number | T => (
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  )
+  const prefix = options?.accessoryPrefix
   return {
-    diagnosticsInterval: options?.diagnosticsInterval ?? 0,
-    statusIntervalSec: options?.statusIntervalSec ?? null,
-    structuredLogs: options?.structuredLogs ?? false,
+    diagnosticsInterval: numberOr(options?.diagnosticsInterval, 0),
+    statusIntervalSec: numberOr(options?.statusIntervalSec, null),
+    structuredLogs: options?.structuredLogs === true,
     readOnly: options?.readOnly === true,
     allowPowerOff: options?.allowPowerOff === true,
     pagerdutySignals: options?.pagerdutySignals === true,
-    accessoryPrefix: typeof options?.accessoryPrefix === 'string'
-      && options.accessoryPrefix.trim().length > 0,
-    devices: Array.isArray(config.devices) ? config.devices.length : 0,
+    accessoryPrefix: typeof prefix === 'string' && prefix.trim().length > 0,
+    devices: Array.isArray(platform?.devices) ? platform.devices.length : 0,
   }
 }

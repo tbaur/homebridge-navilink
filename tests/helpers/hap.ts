@@ -20,7 +20,7 @@ import type {
   AccessoryContext,
   ChannelObservation,
   PluginLogger,
-  ResolvedDevice,
+  RefreshReason,
 } from '../../src/types'
 import { bindAccessoryContext } from '../../src/utils/context'
 
@@ -290,22 +290,19 @@ export interface Harness {
   /** Make the next control call of any kind reject. */
   failNextControl(error: Error): void
   service(name: string): FakeService
+  /**
+   * Hand optimistic writes back to an accessory as `post-set` observations.
+   *
+   * What the platform does: the session adopts the patch and emits it, and
+   * the platform applies it to every accessory on that device. Without this
+   * the harness skips the step where an optimistic value is cleared, which is
+   * where a thermostat once kept showing a setpoint after the appliance had
+   * gone away.
+   */
+  loopback(target: { applyObservation(observation: ChannelObservation, reason: RefreshReason): void }): void
 }
 
 const DEVICE_ID = 'a1b2c3d4e5f6:1'
-
-const defaultDevice: ResolvedDevice = {
-  id: DEVICE_ID,
-  name: 'Boiler',
-  channel: 1,
-  dhw: true,
-  heating: true,
-  power: true,
-  recirculation: true,
-  fault: true,
-  temperatureSensors: true,
-  outdoorSensor: true,
-}
 
 /** Build a harness for one accessory. */
 export function harness(overrides: {
@@ -313,7 +310,6 @@ export function harness(overrides: {
   displayName?: string
   observation?: ChannelObservation | undefined
   readOnly?: boolean
-  device?: ResolvedDevice | undefined
   context?: Partial<AccessoryContext>
 } = {}): Harness {
   const kind = overrides.kind ?? 'dhw'
@@ -338,6 +334,7 @@ export function harness(overrides: {
   const optimistic: Partial<ChannelObservation>[] = []
   let observation = overrides.observation
   let nextFailure: Error | undefined
+  let postSetTarget: Parameters<Harness['loopback']>[0] | undefined
 
   /** Record a call, or reject with the failure a test armed. */
   const record = <T>(bucket: T[], value: T): Promise<void> => {
@@ -365,13 +362,13 @@ export function harness(overrides: {
     log,
     pluginVersion: '0.1.0',
     isReadOnly: overrides.readOnly === true,
-    deviceFor: () => ('device' in overrides ? overrides.device : defaultDevice),
     observationFor: () => observation,
     control: () => intent,
     noteOptimisticWrite: (_deviceId, patch) => {
       optimistic.push(patch)
       if (observation !== undefined) {
         observation = { ...observation, ...patch }
+        postSetTarget?.applyObservation(observation, 'post-set')
       }
     },
   }
@@ -395,6 +392,9 @@ export function harness(overrides: {
         throw new Error(`no ${name} service was created`)
       }
       return found
+    },
+    loopback: (target) => {
+      postSetTarget = target
     },
   }
 }

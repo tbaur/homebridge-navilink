@@ -22,7 +22,7 @@
 
 import type { API, HAP, PlatformAccessory } from 'homebridge'
 
-import type { ChannelObservation, PluginLogger, ResolvedDevice } from '../types'
+import type { ChannelObservation, PluginLogger } from '../types'
 
 /** What an accessory may ask the appliance to do. */
 export interface ControlIntent {
@@ -47,9 +47,6 @@ export interface AccessoryHost {
   readonly pluginVersion: string
   /** True when configuration forbids every write. */
   readonly isReadOnly: boolean
-
-  /** The configured device an accessory belongs to, or undefined if removed. */
-  deviceFor(deviceId: string): ResolvedDevice | undefined
 
   /**
    * The most recent observation for a device.

@@ -40,6 +40,7 @@ interface SessionSpy {
   applyOptimisticWrite: jest.Mock
   emitObservation(deviceId: string, value: ReturnType<typeof observation>): void
   emitUnreachable(error: unknown): void
+  emitStale(deviceId: string): void
   options: ConstructorParameters<typeof NaviLinkSession>[0]
   /** Log lines already written when start() ran, so order can be asserted. */
   logAtStart: string[]
@@ -57,6 +58,7 @@ beforeEach(() => {
   SessionMock.mockImplementation((options) => {
     let onObservation: ((...args: never[]) => void) | undefined
     let onUnreachable: ((error: unknown) => void) | undefined
+    let onStale: ((deviceId: string) => void) | undefined
     const spy: SessionSpy = {
       start: jest.fn(),
       stop: jest.fn().mockResolvedValue(undefined),
@@ -80,6 +82,7 @@ beforeEach(() => {
         ) => void)?.(deviceId, value, 'push')
       },
       emitUnreachable: (error) => onUnreachable?.(error),
+      emitStale: (deviceId) => onStale?.(deviceId),
       options,
       logAtStart: [],
     }
@@ -95,7 +98,9 @@ beforeEach(() => {
       onUnreachable: (handler: (error: unknown) => void) => {
         onUnreachable = handler
       },
-      onStale: jest.fn(),
+      onStale: (handler: (deviceId: string) => void) => {
+        onStale = handler
+      },
     } as unknown as NaviLinkSession
   })
 })
@@ -546,6 +551,41 @@ describe('the rules on writes', () => {
     await built.api.shutdown()
     await expect(built.platform.control(DEVICE_ID).setPower(true))
       .rejects.toThrow(/session not running/)
+  })
+})
+
+describe('one appliance going quiet while the broker stays up', () => {
+  it('says so once, at warn, by the name the user gave it', () => {
+    // Before this the tiles went to No Response and nothing above debug said
+    // why, which is the hardest kind of failure to report.
+    const built = build()
+    built.session().emitObservation(DEVICE_ID, observation())
+    built.session().emitStale(DEVICE_ID)
+    built.session().emitStale(DEVICE_ID)
+
+    const warned = built.log.calls.filter((line) => line.includes('not reporting'))
+    expect(warned).toEqual(['warn Boiler: not reporting; No Response until it does'])
+  })
+
+  it('says when it reports again', () => {
+    const built = build()
+    built.session().emitStale(DEVICE_ID)
+    built.session().emitObservation(DEVICE_ID, observation())
+    built.session().emitObservation(DEVICE_ID, observation())
+
+    expect(built.log.calls.filter((line) => line === 'info Boiler: reporting again')).toHaveLength(1)
+  })
+
+  it('stays quiet about recovery for an appliance that was never quiet', () => {
+    const built = build()
+    built.session().emitObservation(DEVICE_ID, observation())
+    expect(built.log.calls.some((line) => line.includes('reporting again'))).toBe(false)
+  })
+
+  it('does not name the gateway MAC', () => {
+    const built = build()
+    built.session().emitStale(DEVICE_ID)
+    expect(built.log.calls.some((line) => line.includes(MAC))).toBe(false)
   })
 })
 
