@@ -107,6 +107,36 @@ describe('signIn', () => {
     expect((failure as AuthenticationError).credentialsRejected).toBe(true)
   })
 
+  it('treats USER_INFO_NOT_MATCHED as a rejected password, despite its 503 code', async () => {
+    // What a live account answered for a mistyped password. The 503 in the
+    // body reads like an outage, so this used to be retried, which is the
+    // loop that locks an account.
+    const { rest } = build([{
+      status: 200,
+      body: { code: 503, msg: 'USER_INFO_NOT_MATCHED' },
+    }])
+
+    const failure = await rest.signIn('someone@example.com', 'wrong').catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(AuthenticationError)
+    expect((failure as AuthenticationError).credentialsRejected).toBe(true)
+    expect((failure as Error).message).toBe('NaviLink rejected the email address or password')
+  })
+
+  it('does not count USER_INFO_NOT_MATCHED against the circuit breaker', async () => {
+    const responses = Array.from({ length: 6 }, () => ({
+      status: 200,
+      body: { code: 503, msg: 'USER_INFO_NOT_MATCHED' },
+    }))
+    const { rest } = build(responses)
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await rest.signIn('someone@example.com', 'wrong').catch(() => undefined)
+    }
+
+    expect(rest.getCircuitBreakerStatus().state).toBe('CLOSED')
+  })
+
   it('treats an unknown account as fatal, also on HTTP 200', async () => {
     const { rest } = build([{ status: 200, body: { code: 1000, msg: 'USER_NOT_FOUND' } }])
 

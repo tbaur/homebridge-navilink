@@ -278,7 +278,13 @@ class NaviLinkRest {
         if (message.includes('USER_NOT_FOUND')) {
             return new errors_1.AuthenticationError('NaviLink does not recognise that email address', { credentialsRejected: true });
         }
-        if (message.includes('PASSWORD') || message.includes('INVALID_USER')) {
+        // `USER_INFO_NOT_MATCHED` is what a live account answered for a wrong
+        // password: the same address signed in on the next attempt. It arrives
+        // with `code: 503` in the body, which reads like an outage and is not one.
+        // Left retryable, a mistyped password was retried until the account locked.
+        if (message.includes('PASSWORD')
+            || message.includes('INVALID_USER')
+            || message.includes('USER_INFO_NOT_MATCHED')) {
             return new errors_1.AuthenticationError('NaviLink rejected the email address or password', { credentialsRejected: true });
         }
         if (message.length > 0) {

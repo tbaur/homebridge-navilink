@@ -28,7 +28,15 @@ Lower-case, and the bare token. Adding the `Bearer` prefix that every other API 
 
 A rejected password is **not** a 401. It is a 200 with the failure in the body. Code that branches on the status code treats a wrong password as a transient fault and retries it. That is how an account gets locked out. This plugin decides on whether a token came back, never on the status.
 
-`src/api/rest.ts` treats a `msg` containing `USER_NOT_FOUND`, `INVALID_USER` or `PASSWORD` as a rejected account: a fatal error that stops the session for good. Matching on those words, not on whole codes, also catches variants such as `INVALID_USER_PASSWORD`. Anything else stays retryable, because guessing that an unfamiliar error is a bad credential would stop the plugin recovering from something temporary.
+`src/api/rest.ts` treats a `msg` containing `USER_NOT_FOUND`, `INVALID_USER`, `PASSWORD` or `USER_INFO_NOT_MATCHED` as a rejected account: a fatal error that stops the session for good. Matching on those words, not on whole codes, also catches variants such as `INVALID_USER_PASSWORD`.
+
+`USER_INFO_NOT_MATCHED` needs its own mention, because its code looks like an outage:
+
+```json
+{ "code": 503, "msg": "USER_INFO_NOT_MATCHED" }
+```
+
+A live account answered this for a mistyped password, and the same address signed in on the next attempt. Before 1.1.4 the plugin read it as transient and retried it, which is the loop that locks an account. Anything else stays retryable, because guessing that an unfamiliar error is a bad credential would stop the plugin recovering from something temporary.
 
 Retryable is not the same as hammering. Sign-in and the device list sit behind a circuit breaker: five connection or protocol failures in a minute open it (`Circuit breaker CLOSED -> OPEN`), later calls fail fast until a cooldown, then a single probe. A rejected password does not trip it. Firmware (`device/info`) is not behind it either: that read is optional, the session swallows failures, and a flaky info endpoint must not open the breaker after MQTT is already live.
 
