@@ -6,7 +6,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 1. **Branch and commit.** Include the `dist/` build with the source. CI fails if the two have drifted.
 2. **Open a PR with a Conventional Commit title.** The title picks the next version. See [Version bumps](#version-bumps).
-3. **Let the checks pass, then squash-merge to `main`.** The PR title becomes the commit release-please reads.
+3. **Let the checks pass, then squash-merge to `main`.** The PR title becomes the commit release-please reads. GitHub will not merge a PR whose required checks have not passed; see [Setup that is already done](#setup-that-is-already-done).
 4. **release-please opens a Release PR** titled `chore(main): release X.Y.Z`. Several merged PRs are batched into one.
 5. **Read its diff.** It must change exactly four files. See [Read the Release PR diff](#read-the-release-pr-diff).
 6. **Approve its checks.** They are held and will not run on their own. See [Approve the Release PR checks](#approve-the-release-pr-checks).
@@ -41,7 +41,7 @@ gh api -X POST repos/tbaur/homebridge-navilink/actions/runs/<RUN_ID>/approve
 
 - Approve each run id that the list returns. A Release PR usually has two.
 - The approval does not stick. It is needed on every release, and again whenever release-please updates an open Release PR.
-- **Merging without approving turns the runs red.** They finalise as `failure` with zero jobs and no logs. That means nobody approved them, not that anything broke.
+- **A Release PR cannot be merged until they pass.** The required checks wait on the held runs, so an unapproved Release PR shows them as expected and the Merge button stays disabled. A run that finalises as `failure` with zero jobs and no logs means nobody approved it, not that anything broke.
 
 The only way to remove this step is to author the Release PR as a different identity, which needs a GitHub App or a PAT. Neither is set up here, and approving each release is cheaper.
 
@@ -68,7 +68,7 @@ Dependabot titles runtime bumps `fix:` and development bumps `chore:` (see `.git
 
 - **Publishing** uses npm Trusted Publishing (OIDC), so there is no `NPM_TOKEN`. The package is linked on npmjs.com to this repo's `release.yml`, under Settings → Trusted Publisher. This is not reconfigured per release.
 - **Actions may create pull requests** (Settings → Actions → General → Workflow permissions). Without it, release-please writes the branch but cannot open the PR.
-- **`main` is protected:** a PR is required (0 approvals), force-pushes and deletions are blocked, and no status check is a hard gate. Tests run on the PR. OSV-Scanner runs on the PR and on every push to `main`, so a fixed alert closes on merge. Release also starts on a push to `main`. The `publish` job re-runs build, lint and test before `npm publish`, so nothing ships untested.
+- **`main` is protected** by the repository ruleset `main` (Settings → Rules → Rulesets): a PR is required (0 approvals), force-pushes and deletions are blocked, and six checks from GitHub Actions must pass before a PR can merge: `test (22.x)`, `test (24.x)`, `test (26.x)`, `security`, `secrets` and `scan-pr / osv-scan`. The branch does not have to be up to date with `main` first. Nobody is on the bypass list, so a red check cannot be merged past, by the maintainer either. Renaming one of those jobs means updating the ruleset in the same change, or every PR waits on a check that never reports. OSV-Scanner also runs on every push to `main`, so a fixed alert closes on merge. Release also starts on a push to `main`. The `publish` job re-runs build, lint and test before `npm publish`, so nothing ships untested.
 
 ## Notes
 
