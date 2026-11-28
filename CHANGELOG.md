@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.4](https://github.com/tbaur/homebridge-navilink/compare/v1.1.3...v1.1.4) (2026-11-28)
+
+
+### Bug Fixes
+
+* stop retrying a NaviLink sign-in that rejected the password ([#55](https://github.com/tbaur/homebridge-navilink/issues/55)) ([8c30113](https://github.com/tbaur/homebridge-navilink/commit/8c30113b268f93d064fbfbf38b9266fcb725c28c))
+
 ## [1.1.3](https://github.com/tbaur/homebridge-navilink/compare/v1.1.2...v1.1.3) (2026-11-28)
 
 
