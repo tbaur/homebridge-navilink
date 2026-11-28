@@ -88,9 +88,7 @@ export class DomesticHotWaterAccessory extends ThermostatAccessory {
         this.explainPowerGuard(error)
         return false
       }
-      this.host.log.warn(
-        `${forLog(this.displayName)}: power failed: ${describeError(error)}`,
-      )
+      this.warnWriteFailure(`power failed: ${describeError(error)}`)
       return false
     }
   }
@@ -100,7 +98,7 @@ export class DomesticHotWaterAccessory extends ThermostatAccessory {
   }
 
   private explainPowerGuard(error: ControlRejectedError): void {
-    if (this.hasExplainedPowerGuard) {
+    if (this.hasExplainedPowerGuard || this.isStopped) {
       this.host.log.debug(`${forLog(this.displayName)}: ${error.message}`)
       return
     }

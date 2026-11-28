@@ -353,6 +353,8 @@ A fault is written when the first status frame for that appliance arrives, and a
 
 The signal follows the name in the configuration. `NCB-240E` is `fault.ncb-240e`. Renaming the appliance clears the old signal on the next start and opens a new one. homebridge-pagerduty stores your message and severity under the signal name, so the new name starts from the defaults. Two appliances whose names reduce to the same signal get the channel appended, as in `fault.boiler.1`.
 
+An appliance whose configured name contained its own gateway address (an earlier settings page wrote the id as the name when the name was left blank) is shown as `gateway …E5F6` instead. On the first start after that change its tiles are renamed, which keeps their rooms and automations, and its fault signal changes name once, as for any rename. If that appliance is faulted at the time, the new signal opens a new page.
+
 ## Troubleshooting
 
 **1. "NaviLink rejected the email address or password."**

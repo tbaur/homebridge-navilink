@@ -162,6 +162,11 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     }
     readCurrentTemperature() {
         const observation = this.requireObservedState();
+        if (!this.isCommandable(observation)) {
+            // No hardware behind this tile (a heating thermostat on a water heater).
+            // The probe field is a placeholder there, not a reading.
+            throw this.communicationFailure();
+        }
         const native = this.readTemperature(observation);
         if (native === undefined) {
             // No probe, no reading. Reporting the setpoint instead would be a lie
@@ -294,13 +299,15 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             // it and hands it back as a `post-set` observation. The dragged-to
             // Celsius value has done its job, and keeping it would let it outlive
             // the appliance answering, or the appliance going away.
-            this.optimisticTargetCelsius = undefined;
+            if (!this.isSettling('post-set')) {
+                this.optimisticTargetCelsius = undefined;
+            }
             this.host.noteOptimisticWrite(this.deviceId, this.optimisticSetpointPatch(native));
             this.logAction('SET', (0, utils_1.formatNative)(native, observation.scale));
         }
         catch (error) {
             this.optimisticTargetCelsius = undefined;
-            this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: setpoint failed: ${(0, utils_1.describeError)(error)}`);
+            this.warnWriteFailure(`setpoint failed: ${(0, utils_1.describeError)(error)}`);
             this.revertTargetTemperature();
         }
         finally {
@@ -354,10 +361,14 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     }
     /** True while a write is in flight, so a stale frame cannot undo it. */
     isSettling(reason) {
-        return reason !== 'post-set'
-            && (this.writesInFlight > 0
-                || this.pendingSetpointCelsius !== undefined
-                || this.coalesceTimer !== undefined);
+        // A `post-set` frame reports a write this accessory sent, which is still
+        // counted in `writesInFlight` while it reports back. Only a newer write
+        // (another send, or a drag still in its coalescing window) should hold
+        // the dial where the user left it.
+        const inFlight = reason === 'post-set' ? this.writesInFlight - 1 : this.writesInFlight;
+        return inFlight > 0
+            || this.pendingSetpointCelsius !== undefined
+            || this.coalesceTimer !== undefined;
     }
     /**
      * Publish the appliance's own setpoint range to HomeKit.

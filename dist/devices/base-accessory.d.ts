@@ -99,6 +99,16 @@ export declare abstract class BaseAccessory {
     protected dropService(type: ServiceConstructor): void;
     /** Publish a characteristic only when the value has actually changed. */
     protected publish(service: Service, characteristic: CharacteristicConstructor, value: CharacteristicValue): void;
+    /**
+     * Log a write that failed: at warn while running, at debug once stopped.
+     *
+     * A command queued when Homebridge begins to shut down fails because the
+     * session has gone, which is not news. Without this, a scene in flight at a
+     * restart writes a warning per tile on the way out.
+     */
+    protected warnWriteFailure(detail: string): void;
+    /** True once the platform has torn this accessory down. */
+    protected get isStopped(): boolean;
     /** One line per accepted command, at info level, with no secrets in it. */
     protected logAction(action: string, detail?: string): void;
     /**

@@ -638,3 +638,42 @@ describe('the setpoint shown while a write is settling', () => {
     await flushCoalesce()
   })
 })
+
+describe('a drag that finishes while an earlier write is still in flight', () => {
+  it('keeps the dial where the user left it when the earlier write lands', async () => {
+    const { built, accessory } = dhw()
+    built.loopback(accessory)
+    const pending: (() => void)[] = []
+    const intent = built.host.control(DEVICE_ID)
+    built.host.control = () => ({
+      ...intent,
+      setDomesticHotWaterSetpoint: () => new Promise<void>((resolve) => {
+        pending.push(resolve)
+      }),
+    })
+    const dial = built.service('Thermostat').getCharacteristic(characteristics.TargetTemperature)
+
+    await dial.write(49)
+    await flushCoalesce()
+    // The second drag is still inside its coalescing window.
+    await dial.write(52)
+    pending[0]?.()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(dial.read()).toBe(52)
+    jest.advanceTimersByTime(SETPOINT_COALESCE_MS)
+    await Promise.resolve()
+    pending[1]?.()
+    await flushCoalesce()
+  })
+})
+
+describe('a heating thermostat on an appliance with no loop', () => {
+  it('reports No Response for the current temperature, not the placeholder probe', () => {
+    const { built } = heating({ observation: observation({ heatingSupported: false, heatSupply: 32 }) })
+    expect(() => built.service('Thermostat')
+      .getCharacteristic(characteristics.CurrentTemperature).read())
+      .toThrow(FakeHapStatusError)
+  })
+})

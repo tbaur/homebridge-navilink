@@ -19,6 +19,8 @@ interface GateHarness {
   sent: number[]
   send(mac: string): Promise<void>
   advance(ms: number): Promise<void>
+  /** Move the wall clock without any time passing for the timers. */
+  stepClock(ms: number): void
 }
 
 function build(): GateHarness {
@@ -28,9 +30,14 @@ function build(): GateHarness {
     now: () => now,
     spacingMs: 1_000,
     lockoutMs: 30_000,
-    sleep: (ms) => new Promise<void>((resolve) => {
-      sleepers.push({ until: now + ms, resolve })
-    }),
+    sleep: (ms) => {
+      let wake = (): void => {}
+      const promise = new Promise<void>((resolve) => {
+        wake = resolve
+        sleepers.push({ until: now + ms, resolve })
+      })
+      return { promise, interrupt: () => wake() }
+    },
   })
   const sent: number[] = []
   const flush = async (): Promise<void> => {
@@ -44,6 +51,9 @@ function build(): GateHarness {
     send: async (mac) => {
       await gate.acquire(mac)
       sent.push(now)
+    },
+    stepClock: (ms) => {
+      now += ms
     },
     advance: async (ms) => {
       now += ms
@@ -113,5 +123,43 @@ describe('lockout', () => {
     await built.advance(30_000)
     await built.send('a1b2c3d4e5f6')
     expect(built.sent).toHaveLength(1)
+  })
+})
+
+describe('the clock stepping backwards', () => {
+  it('does not make the next command wait for the size of the step', async () => {
+    // Slots are wall-clock times. An NTP correction of an hour used to leave
+    // the next slot an hour in the future, and the next command waited for it.
+    const built = build()
+    await built.send('a1b2c3d4e5f6')
+    built.stepClock(-3_600_000)
+    const next = built.send('a1b2c3d4e5f6')
+    await built.advance(1_000)
+    await next
+    expect(built.sent).toHaveLength(2)
+  })
+
+  it('keeps a lockout running for the time it had left', async () => {
+    const built = build()
+    built.gate.lock('a1b2c3d4e5f6')
+    built.stepClock(-3_600_000)
+    await expect(built.send('a1b2c3d4e5f6')).rejects.toThrow('retry in 30s')
+  })
+})
+
+describe('closing', () => {
+  it('ends a queued command at once instead of letting it wait out its slot', async () => {
+    const built = build()
+    await built.send('a1b2c3d4e5f6')
+    const queued = built.send('a1b2c3d4e5f6')
+    built.gate.close()
+    await expect(queued).rejects.toThrow('session stopped')
+    expect(built.sent).toHaveLength(1)
+  })
+
+  it('refuses anything new', async () => {
+    const built = build()
+    built.gate.close()
+    await expect(built.send('a1b2c3d4e5f6')).rejects.toThrow(ControlRejectedError)
   })
 })

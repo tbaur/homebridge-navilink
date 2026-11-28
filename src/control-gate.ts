@@ -24,7 +24,7 @@
  */
 
 import { ControlRejectedError } from './utils/errors'
-import { sleep as defaultSleep } from './utils/timing'
+import { interruptibleSleep, type InterruptibleSleep } from './utils/timing'
 
 /** Collaborators, injectable so tests need no real clock. */
 export interface ControlGateOptions {
@@ -33,7 +33,8 @@ export interface ControlGateOptions {
   spacingMs: number
   /** How long to stop sending after the cloud reports a lockout. */
   lockoutMs: number
-  sleep?: (ms: number) => Promise<void>
+  /** A cancellable wait. Defaults to a real timer. */
+  sleep?: (ms: number) => InterruptibleSleep
 }
 
 interface GatewaySlot {
@@ -47,13 +48,21 @@ interface GatewaySlot {
 export class ControlGate {
   private readonly options: ControlGateOptions
 
-  private readonly sleep: (ms: number) => Promise<void>
+  private readonly sleep: (ms: number) => InterruptibleSleep
 
   private readonly slots = new Map<string, GatewaySlot>()
 
+  /** Waits in progress, so {@link close} can end them. */
+  private readonly waiting = new Set<InterruptibleSleep>()
+
+  /** The clock at the last reading, to notice it stepping backwards. */
+  private lastNow: number | undefined
+
+  private closed = false
+
   constructor(options: ControlGateOptions) {
     this.options = options
-    this.sleep = options.sleep ?? defaultSleep
+    this.sleep = options.sleep ?? interruptibleSleep
   }
 
   /**
@@ -61,27 +70,80 @@ export class ControlGate {
    *
    * Rejects with {@link ControlRejectedError} when the gateway is locked out,
    * both before waiting and after, because the refusal that starts a lockout
-   * can arrive while a command is queued.
+   * can arrive while a command is queued. Also rejects once {@link close} has
+   * been called, including for a command that was already waiting.
    */
   async acquire(mac: string): Promise<void> {
+    this.assertOpen()
     const slot = this.slotFor(mac)
     this.assertUnlocked(slot)
-    const now = this.options.now()
+    const now = this.now()
     const sendAt = Math.max(now, slot.nextAt)
     slot.nextAt = sendAt + this.options.spacingMs
     if (sendAt > now) {
-      await this.sleep(sendAt - now)
+      const wait = this.sleep(sendAt - now)
+      this.waiting.add(wait)
+      try {
+        await wait.promise
+      } finally {
+        this.waiting.delete(wait)
+      }
     }
+    this.assertOpen()
     this.assertUnlocked(slot)
   }
 
   /** Record a lockout the cloud reported for this gateway. */
   lock(mac: string): void {
-    this.slotFor(mac).lockedUntil = this.options.now() + this.options.lockoutMs
+    this.slotFor(mac).lockedUntil = this.now() + this.options.lockoutMs
+  }
+
+  /**
+   * Stop admitting commands and end every wait.
+   *
+   * Called when the session stops. A queued command would otherwise sleep on
+   * a referenced timer after shutdown began, wake to find no connection, and
+   * fail then rather than now.
+   */
+  close(): void {
+    this.closed = true
+    for (const wait of this.waiting) {
+      wait.interrupt()
+    }
+    this.waiting.clear()
+  }
+
+  /**
+   * The clock, with every slot moved back when the clock itself moved back.
+   *
+   * Slots are wall-clock times. If the system clock is stepped backwards (an
+   * NTP correction, a container resumed from a snapshot), a slot taken just
+   * before would sit an hour in the future and the next command would wait
+   * an hour. A step forward needs nothing: slots in the past do not wait.
+   */
+  private now(): number {
+    const now = this.options.now()
+    if (this.lastNow !== undefined && now < this.lastNow) {
+      const step = now - this.lastNow
+      for (const slot of this.slots.values()) {
+        slot.nextAt += step
+        slot.lockedUntil += step
+      }
+    }
+    this.lastNow = now
+    return now
+  }
+
+  private assertOpen(): void {
+    if (this.closed) {
+      throw new ControlRejectedError('session stopped')
+    }
   }
 
   private assertUnlocked(slot: GatewaySlot): void {
-    const remaining = slot.lockedUntil - this.options.now()
+    // The clock first: reading it is what moves the slot when it stepped back.
+    const now = this.now()
+    const remaining = slot.lockedUntil - now
     if (remaining > 0) {
       throw new ControlRejectedError(`rate limited; retry in ${Math.ceil(remaining / 1_000)}s`)
     }

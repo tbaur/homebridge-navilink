@@ -80,7 +80,7 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
                 this.logAction(wantOn ? 'RECIRCULATE' : 'RECIRCULATE OFF');
             }
             catch (error) {
-                this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: recirculation failed: ${(0, utils_1.describeError)(error)}`);
+                this.warnWriteFailure(`recirculation failed: ${(0, utils_1.describeError)(error)}`);
                 this.restore();
             }
         });

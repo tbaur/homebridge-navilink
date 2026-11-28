@@ -229,6 +229,11 @@ export abstract class ThermostatAccessory extends BaseAccessory {
 
   private readCurrentTemperature(): CharacteristicValue {
     const observation = this.requireObservedState()
+    if (!this.isCommandable(observation)) {
+      // No hardware behind this tile (a heating thermostat on a water heater).
+      // The probe field is a placeholder there, not a reading.
+      throw this.communicationFailure()
+    }
     const native = this.readTemperature(observation)
     if (native === undefined) {
       // No probe, no reading. Reporting the setpoint instead would be a lie
@@ -378,14 +383,14 @@ export abstract class ThermostatAccessory extends BaseAccessory {
       // it and hands it back as a `post-set` observation. The dragged-to
       // Celsius value has done its job, and keeping it would let it outlive
       // the appliance answering, or the appliance going away.
-      this.optimisticTargetCelsius = undefined
+      if (!this.isSettling('post-set')) {
+        this.optimisticTargetCelsius = undefined
+      }
       this.host.noteOptimisticWrite(this.deviceId, this.optimisticSetpointPatch(native))
       this.logAction('SET', formatNative(native, observation.scale))
     } catch (error) {
       this.optimisticTargetCelsius = undefined
-      this.host.log.warn(
-        `${forLog(this.displayName)}: setpoint failed: ${describeError(error)}`,
-      )
+      this.warnWriteFailure(`setpoint failed: ${describeError(error)}`)
       this.revertTargetTemperature()
     } finally {
       this.writesInFlight = Math.max(0, this.writesInFlight - 1)
@@ -476,12 +481,14 @@ export abstract class ThermostatAccessory extends BaseAccessory {
 
   /** True while a write is in flight, so a stale frame cannot undo it. */
   private isSettling(reason: RefreshReason): boolean {
-    return reason !== 'post-set'
-      && (
-        this.writesInFlight > 0
-        || this.pendingSetpointCelsius !== undefined
-        || this.coalesceTimer !== undefined
-      )
+    // A `post-set` frame reports a write this accessory sent, which is still
+    // counted in `writesInFlight` while it reports back. Only a newer write
+    // (another send, or a drag still in its coalescing window) should hold
+    // the dial where the user left it.
+    const inFlight = reason === 'post-set' ? this.writesInFlight - 1 : this.writesInFlight
+    return inFlight > 0
+      || this.pendingSetpointCelsius !== undefined
+      || this.coalesceTimer !== undefined
   }
 
   /**

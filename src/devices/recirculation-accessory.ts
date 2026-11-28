@@ -87,9 +87,7 @@ export class RecirculationAccessory extends BaseAccessory {
         this.host.noteOptimisticWrite(this.deviceId, { recirculationOn: wantOn })
         this.logAction(wantOn ? 'RECIRCULATE' : 'RECIRCULATE OFF')
       } catch (error) {
-        this.host.log.warn(
-          `${forLog(this.displayName)}: recirculation failed: ${describeError(error)}`,
-        )
+        this.warnWriteFailure(`recirculation failed: ${describeError(error)}`)
         this.restore()
       }
     })

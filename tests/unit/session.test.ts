@@ -910,6 +910,9 @@ describe('a configuration that names no gateway on the account', () => {
     expect(built.log.calls.filter((line) => line === 'warn Boiler: not on this account'))
       .toHaveLength(1)
     expect(rest.calls.signIn.length).toBeGreaterThan(3)
+    // Reported to the platform once too, or its hourly outage warning would
+    // repeat for as long as the configuration stays wrong.
+    expect(built.unreachable).toHaveLength(1)
     const stopping = built.session.stop()
     jest.advanceTimersByTime(100)
     await stopping

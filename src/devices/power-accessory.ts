@@ -64,9 +64,7 @@ export class PowerAccessory extends BaseAccessory {
         if (error instanceof ControlRejectedError) {
           this.explainGuard(error)
         } else {
-          this.host.log.warn(
-            `${forLog(this.displayName)}: power failed: ${describeError(error)}`,
-          )
+          this.warnWriteFailure(`power failed: ${describeError(error)}`)
         }
         this.restore()
       }
@@ -89,7 +87,7 @@ export class PowerAccessory extends BaseAccessory {
   }
 
   private explainGuard(error: ControlRejectedError): void {
-    if (this.hasExplainedGuard) {
+    if (this.hasExplainedGuard || this.isStopped) {
       this.host.log.debug(`${forLog(this.displayName)}: ${error.message}`)
       return
     }

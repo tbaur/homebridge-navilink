@@ -58,7 +58,7 @@ class PowerAccessory extends base_accessory_1.BaseAccessory {
                     this.explainGuard(error);
                 }
                 else {
-                    this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: power failed: ${(0, utils_1.describeError)(error)}`);
+                    this.warnWriteFailure(`power failed: ${(0, utils_1.describeError)(error)}`);
                 }
                 this.restore();
             }
@@ -75,7 +75,7 @@ class PowerAccessory extends base_accessory_1.BaseAccessory {
         this.service.updateCharacteristic(this.host.hap.Characteristic.On, observation.power);
     }
     explainGuard(error) {
-        if (this.hasExplainedGuard) {
+        if (this.hasExplainedGuard || this.isStopped) {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
             return;
         }

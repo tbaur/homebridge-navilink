@@ -98,7 +98,7 @@ class SpaceHeatingAccessory extends thermostat_accessory_1.ThermostatAccessory {
             return true;
         }
         catch (error) {
-            this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: heating ${on ? 'on' : 'off'} failed: ${(0, utils_1.describeError)(error)}`);
+            this.warnWriteFailure(`heating ${on ? 'on' : 'off'} failed: ${(0, utils_1.describeError)(error)}`);
             return false;
         }
     }

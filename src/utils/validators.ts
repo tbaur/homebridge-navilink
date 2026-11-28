@@ -336,8 +336,11 @@ function maskGatewayAddress(input: {
   if (masked === name) {
     return name
   }
-  warnings.push(`${label} name contains its gateway address; shown as ${forLog(masked)}`)
-  return masked
+  // The mask is two characters longer than a bare MAC, so a name that was
+  // just inside the limit could otherwise end up outside it.
+  const bounded = masked.length > MAX_NAME_LENGTH ? masked.slice(0, MAX_NAME_LENGTH) : masked
+  warnings.push(`${label} name contains its gateway address; shown as ${forLog(bounded)}`)
+  return bounded
 }
 
 function validateDevice(input: {

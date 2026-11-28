@@ -416,3 +416,27 @@ describe('an outage or absent hardware', () => {
       .toThrow(FakeHapStatusError)
   })
 })
+
+describe('a write that fails after the accessory has stopped', () => {
+  it('is logged at debug, not warn, so a restart does not log a warning per tile', async () => {
+    const built = harness({ kind: 'recirculation', displayName: 'Boiler Recirculation', observation: observation() })
+    const accessory = new RecirculationAccessory(initFrom(built))
+    let fail = (): void => {}
+    const intent = built.host.control('a1b2c3d4e5f6:1')
+    built.host.control = () => ({
+      ...intent,
+      setRecirculation: () => new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new ControlRejectedError('session stopped'))
+      }),
+    })
+    const write = built.service('Switch').getCharacteristic(characteristics.On).write(true)
+    await settle()
+    accessory.stop()
+    fail()
+    await settle()
+    await write
+
+    expect(built.log.calls.some((line) => line.startsWith('warn '))).toBe(false)
+    expect(built.log.calls).toContain('debug Boiler Recirculation: recirculation failed: session stopped')
+  })
+})

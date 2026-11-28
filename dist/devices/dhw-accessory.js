@@ -81,7 +81,7 @@ class DomesticHotWaterAccessory extends thermostat_accessory_1.ThermostatAccesso
                 this.explainPowerGuard(error);
                 return false;
             }
-            this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: power failed: ${(0, utils_1.describeError)(error)}`);
+            this.warnWriteFailure(`power failed: ${(0, utils_1.describeError)(error)}`);
             return false;
         }
     }
@@ -89,7 +89,7 @@ class DomesticHotWaterAccessory extends thermostat_accessory_1.ThermostatAccesso
         return { dhwSetpoint: native };
     }
     explainPowerGuard(error) {
-        if (this.hasExplainedPowerGuard) {
+        if (this.hasExplainedPowerGuard || this.isStopped) {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
             return;
         }

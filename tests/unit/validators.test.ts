@@ -672,6 +672,19 @@ describe('a name that contains the gateway address', () => {
     expect(result.devices).toHaveLength(1)
   })
 
+  it('keeps a masked name inside the length limit', () => {
+    const name = `${'B'.repeat(MAX_NAME_LENGTH - 12)}a1b2c3d4e5f6`
+    const result = validateConfig({
+      platform: 'NaviLink',
+      email: 'someone@example.com',
+      password: 'hunter2',
+      devices: [device({ name })],
+    })
+
+    expect(result.devices[0]?.name.length).toBeLessThanOrEqual(MAX_NAME_LENGTH)
+    expect(result.devices[0]?.name).not.toMatch(/a1b2c3d4e5f6/i)
+  })
+
   it('leaves an ordinary name alone, and says nothing', () => {
     const result = validateConfig({
       platform: 'NaviLink',

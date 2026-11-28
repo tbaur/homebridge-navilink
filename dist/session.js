@@ -205,6 +205,7 @@ class NaviLinkSession {
         this.running = false;
         this.clearTimers();
         this.backoffSleep?.interrupt();
+        this.controlGate.close();
         this.abort.abort();
         this.dropConnection();
         // `dropConnection` detaches before closing, so the close handler will not
@@ -305,7 +306,13 @@ class NaviLinkSession {
                     this.stopPermanently(error);
                     return;
                 }
-                this.notifyUnreachable(error);
+                // A missing gateway is reported to the platform once, like the warn
+                // below. Every retry would otherwise re-arm the platform's hourly
+                // outage warning for a configuration problem that has not changed.
+                const isRepeatNoGateway = error instanceof utils_1.GatewayNotFoundError && this.hasWarnedNoGateway;
+                if (!isRepeatNoGateway) {
+                    this.notifyUnreachable(error);
+                }
                 if (error instanceof utils_1.CircuitBreakerError) {
                     // The OPEN line already named the outage. Fail-fast until cooldown.
                     await this.waitToReconnect(Math.max(error.retryAfterMs, 1_000));

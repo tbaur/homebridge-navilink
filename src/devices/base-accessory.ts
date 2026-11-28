@@ -165,9 +165,7 @@ export abstract class BaseAccessory {
     // Attached before the race so a later rejection cannot become an unhandled
     // rejection once the race has moved on without it.
     started.catch((error: unknown) => {
-      this.host.log.warn(
-        `${forLog(this.displayName)}: ${label} failed: ${describeError(error)}`,
-      )
+      this.warnWriteFailure(`${label} failed: ${describeError(error)}`)
     })
     const outcome = await raceTimeout(started, HOMEKIT_WRITE_BUDGET_MS)
     if (outcome === TIMED_OUT) {
@@ -209,6 +207,27 @@ export abstract class BaseAccessory {
       return
     }
     service.updateCharacteristic(characteristic, value)
+  }
+
+  /**
+   * Log a write that failed: at warn while running, at debug once stopped.
+   *
+   * A command queued when Homebridge begins to shut down fails because the
+   * session has gone, which is not news. Without this, a scene in flight at a
+   * restart writes a warning per tile on the way out.
+   */
+  protected warnWriteFailure(detail: string): void {
+    const line = `${forLog(this.displayName)}: ${detail}`
+    if (this.stopped) {
+      this.host.log.debug(line)
+      return
+    }
+    this.host.log.warn(line)
+  }
+
+  /** True once the platform has torn this accessory down. */
+  protected get isStopped(): boolean {
+    return this.stopped
   }
 
   /** One line per accepted command, at info level, with no secrets in it. */
