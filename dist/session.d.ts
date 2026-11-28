@@ -34,7 +34,7 @@
  * stops being reported as current. The accessories go to No Response instead
  * of showing yesterday's setpoint.
  */
-import { MqttConnection, type MqttConnectionOptions } from './api/mqtt';
+import type { MqttConnection, MqttConnectionOptions } from './api/mqtt';
 import { type ControlInput, type OutboundFrame } from './api/protocol';
 import { NaviLinkRest } from './api/rest';
 import type { ChannelObservation, PluginLogger, RefreshReason, ResolvedDevice, SessionHealth, SessionMetrics } from './types';
@@ -123,6 +123,19 @@ export declare class NaviLinkSession {
     private liveWasDown;
     /** True when the current wait ended because this plugin closed the socket. */
     private lastCloseWasExpected;
+    /**
+     * Spacing and lockout for control commands.
+     *
+     * Owned here rather than by the per-connection gateway record, so a
+     * credential refresh during a lockout does not forget it.
+     */
+    private readonly controlGate;
+    /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
+    private readonly warnedOffline;
+    /** Configured gateways already warned about as missing from the account. */
+    private readonly warnedMissing;
+    /** True once a no-matching-gateway failure has been explained at warn. */
+    private hasWarnedNoGateway;
     constructor(options: NaviLinkSessionOptions);
     /** Register a handler for fresh state. */
     onObservation(listener: ObservationListener): void;
@@ -164,6 +177,8 @@ export declare class NaviLinkSession {
      * {@link handleControlFailure}.
      */
     publishControl(deviceId: string, spec: ControlSpec): Promise<void>;
+    /** True when this gateway is known and the live connection is up. */
+    private isControllable;
     /**
      * Sign in, connect, and keep doing so.
      *
@@ -171,12 +186,29 @@ export declare class NaviLinkSession {
      * readable and there is exactly one place that decides whether to try again.
      */
     private runForever;
+    /**
+     * Say once that no configured gateway is on the account.
+     *
+     * Usually a configuration mistake. Repeating it on every retry, for as long
+     * as the mistake stays in the file, would bury every other line.
+     */
+    private explainNoGateway;
     /** Sleep the reconnect delay, abortable on shutdown. */
     private waitToReconnect;
     /** Sign in, list devices, connect MQTT, subscribe, and ask for state. */
     private establish;
     /** Match the account's gateways against what the user configured. */
     private adoptGateways;
+    /**
+     * Say when the cloud lists a gateway as offline, once per spell offline.
+     *
+     * The device list is read on every credential refresh, about hourly. A
+     * gateway that stays offline for a week would otherwise repeat the same
+     * warning a hundred and sixty times. Seeing it online again re-arms it.
+     */
+    private noteListedState;
+    /** Warn the first time, debug after, until the key is cleared. */
+    private warnOncePer;
     /**
      * Read each gateway's firmware, once per session.
      *
@@ -197,23 +229,21 @@ export declare class NaviLinkSession {
     /**
      * Open the MQTT connection, trying both Host header signatures.
      *
-     * The two forms are both defensible readings of the SigV4 rule for a default
-     * port, and the wrong one fails as a silent rejected upgrade that is
-     * indistinguishable from a bad password. Measured against this endpoint the
-     * bare host works, so that is first; the other is tried rather than leaving
-     * a user to guess which of the two their region wants.
+     * The fallback itself is in {@link openIotConnection}, shared with
+     * discovery. What is particular to the session is the last will and when
+     * the close handler is attached.
      */
     private openConnection;
-    private buildConnection;
+    private connectionOptions;
     private subscribeAll;
     private handleConnectionClosed;
+    /** Wake {@link runForever} from {@link waitForSessionEnd}, if it is waiting. */
+    private endSessionWait;
     private waitForSessionEnd;
     /** Stop trying, and say why exactly once. */
     private stopPermanently;
     /** Tell the platform, and keep a thrown listener from stopping the session. */
     private reportAuthentication;
-    /** True when the session has given up for a reason the user must fix. */
-    get hasStoppedPermanently(): boolean;
     private requestChannelInfo;
     private requestStatus;
     /** Ask every known channel for its state. Returns how many requests failed. */
@@ -252,10 +282,11 @@ export declare class NaviLinkSession {
     /** Ask every known channel, labelled as a poll so accessories can tell. */
     private pollAllStatus;
     /**
-     * Push No Response for appliances whose last frame is now too old.
+     * Report appliances whose last frame is now too old.
      *
      * The broker can stay connected while a gateway is dead. `observationFor`
-     * already hides those readings from GET; this makes the tile follow now.
+     * already hides those readings from every read; this tells the platform, so
+     * it can say so in the log and clear anything an accessory holds of its own.
      */
     private dropStaleObservations;
     /** Close the live socket without treating a leftover as the current one. */

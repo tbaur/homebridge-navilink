@@ -92,3 +92,11 @@ export declare function decodeChannel(input: {
     status: ChannelStatus;
     now?: number;
 }): ChannelObservation | undefined;
+/**
+ * How many units a channel description reports, bounded to {@link MAX_UNITS}.
+ *
+ * The only reader of `unitCount` for a request. The status request asks for
+ * units `1..unitCount`, so the bound has to apply here, where the request is
+ * built, and not only where an observation is decoded.
+ */
+export declare function unitCountOf(description: Readonly<Record<string, unknown>> | undefined): number;

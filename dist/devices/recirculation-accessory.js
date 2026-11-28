@@ -88,8 +88,8 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
     updateFromObservation(observation, _reason) {
         this.isEquipped = observation.recirculationEquipped;
         if (!observation.recirculationEquipped) {
+            // `readOn` refuses while no pump is fitted, so the tile is No Response.
             this.warnNotEquipped();
-            this.markUnavailable();
             return;
         }
         this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationOn);

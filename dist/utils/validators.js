@@ -27,7 +27,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.forLog = forLog;
 exports.forDisplay = forDisplay;
-exports.isValidDeviceId = isValidDeviceId;
 exports.isValidEmail = isValidEmail;
 exports.resolveStatusIntervalSec = resolveStatusIntervalSec;
 exports.resolveDiagnosticsIntervalSec = resolveDiagnosticsIntervalSec;
@@ -36,6 +35,7 @@ exports.validateConfig = validateConfig;
 exports.resolveAccessories = resolveAccessories;
 const identity_1 = require("../api/identity");
 const settings_1 = require("../settings");
+const redact_1 = require("./redact");
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
 /**
  * The same class, global, for replacement.
@@ -85,10 +85,6 @@ function forDisplay(value) {
     return cleaned.length > settings_1.MAX_NAME_LENGTH
         ? `${cleaned.slice(0, settings_1.MAX_NAME_LENGTH - 1)}\u2026`
         : cleaned;
-}
-/** True when a value is safe to use as a device id and accessory UUID seed. */
-function isValidDeviceId(value) {
-    return (0, identity_1.parseDeviceId)(value) !== undefined;
 }
 /** True for something shaped like an email address. */
 function isValidEmail(value) {
@@ -236,7 +232,29 @@ function resolveDeviceIdentity(input) {
                 + `using channel ${parsed.channel} from the id`);
         }
     }
-    return { id, channel: parsed.channel };
+    return { id, mac: parsed.mac, channel: parsed.channel };
+}
+/**
+ * Keep the gateway address out of a display name.
+ *
+ * An earlier settings page filled a blank name with the device id, which
+ * starts with the MAC. That name then reached every HomeKit tile, the Home
+ * app and the log, which is exactly where the MAC is meant never to appear.
+ * Masked rather than rejected: rejecting the entry would skip the appliance
+ * and unregister its tiles, and the name is not part of their identity.
+ */
+function maskGatewayAddress(input) {
+    const { name, mac, label, warnings } = input;
+    // `mac` is twelve validated hex digits, so it is safe to build a pattern
+    // from. Separators are allowed between octets, and a trailing `:channel`
+    // goes with it, so `a1b2c3d4e5f6:1` and `A1:B2:…:F6` are both caught.
+    const octets = mac.replace(/(..)(?!$)/g, '$1[:-]?');
+    const masked = name.replace(new RegExp(`${octets}(?::\\d+)?`, 'gi'), `gateway ${(0, redact_1.maskMac)(mac)}`);
+    if (masked === name) {
+        return name;
+    }
+    warnings.push(`${label} name contains its gateway address; shown as ${forLog(masked)}`);
+    return masked;
 }
 function validateDevice(input) {
     const { entry, index, warnings } = input;
@@ -261,7 +279,7 @@ function validateDevice(input) {
     }
     return {
         id: identity.id,
-        name,
+        name: maskGatewayAddress({ name, mac: identity.mac, label, warnings }),
         channel: identity.channel,
         // Hot water is the reason most people install this, so it is the one
         // accessory that is on unless it is turned off. Everything else is opt-in,

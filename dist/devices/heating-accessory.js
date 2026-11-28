@@ -51,8 +51,9 @@ class SpaceHeatingAccessory extends thermostat_accessory_1.ThermostatAccessory {
      */
     updateFromObservation(observation, reason) {
         if (!observation.heatingSupported) {
+            // The read handlers refuse while there is no loop, so the tile is No
+            // Response; publishing a placeholder setpoint here would undo that.
             this.warnNoLoop();
-            this.markUnavailable();
             return;
         }
         super.updateFromObservation(observation, reason);

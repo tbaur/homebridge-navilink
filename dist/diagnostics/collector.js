@@ -21,6 +21,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DiagnosticsCollector = void 0;
 const settings_1 = require("../settings");
+const records_1 = require("../utils/records");
 /** Maximum number of recent request latencies retained for percentile math. */
 const LATENCY_WINDOW = 200;
 /** Recent request outcomes retained for the rollup error-rate calculation. */
@@ -235,18 +236,25 @@ class DiagnosticsCollector {
     }
 }
 exports.DiagnosticsCollector = DiagnosticsCollector;
-/** Credentials and appliance names stay out of the snapshot echo. */
+/**
+ * Credentials and appliance names stay out of the snapshot echo.
+ *
+ * The block is raw configuration, so each field is echoed only when it has
+ * the type it should, rather than whatever a hand-edited file put there.
+ */
 function redactConfig(config) {
-    const options = config.options;
+    const platform = (0, records_1.asRecord)(config);
+    const options = (0, records_1.asRecord)(platform?.options);
+    const numberOr = (value, fallback) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
+    const prefix = options?.accessoryPrefix;
     return {
-        diagnosticsInterval: options?.diagnosticsInterval ?? 0,
-        statusIntervalSec: options?.statusIntervalSec ?? null,
-        structuredLogs: options?.structuredLogs ?? false,
+        diagnosticsInterval: numberOr(options?.diagnosticsInterval, 0),
+        statusIntervalSec: numberOr(options?.statusIntervalSec, null),
+        structuredLogs: options?.structuredLogs === true,
         readOnly: options?.readOnly === true,
         allowPowerOff: options?.allowPowerOff === true,
         pagerdutySignals: options?.pagerdutySignals === true,
-        accessoryPrefix: typeof options?.accessoryPrefix === 'string'
-            && options.accessoryPrefix.trim().length > 0,
-        devices: Array.isArray(config.devices) ? config.devices.length : 0,
+        accessoryPrefix: typeof prefix === 'string' && prefix.trim().length > 0,
+        devices: Array.isArray(platform?.devices) ? platform.devices.length : 0,
     };
 }

@@ -17,7 +17,7 @@
  * surface as `circuitBreakerOpen` in the health rollup. It only reads
  * in-memory state via `readers`; it never touches the network.
  */
-import type { DeviceGauges, DiagnosticsSnapshot, MqttTransportState, NaviLinkPlatformConfig, SessionMetrics } from '../types';
+import type { DeviceGauges, DiagnosticsSnapshot, MqttTransportState, SessionMetrics } from '../types';
 /**
  * Accessors the collector calls to read live in-memory state. All are
  * synchronous and must never block on the network.
@@ -35,7 +35,8 @@ export interface DiagnosticsReaders {
 }
 interface CollectorOptions {
     pluginVersion: string;
-    config: NaviLinkPlatformConfig;
+    /** The raw platform block, before validation. Narrowed here, field by field. */
+    config: unknown;
     now?: () => number;
 }
 /** Health classification result. */

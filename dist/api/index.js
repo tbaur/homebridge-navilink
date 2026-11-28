@@ -26,6 +26,7 @@ __exportStar(require("./channel"), exports);
 __exportStar(require("./circuit-breaker"), exports);
 __exportStar(require("./http"), exports);
 __exportStar(require("./identity"), exports);
+__exportStar(require("./iot-connection"), exports);
 __exportStar(require("./mqtt"), exports);
 __exportStar(require("./mqtt-codec"), exports);
 __exportStar(require("./protocol"), exports);

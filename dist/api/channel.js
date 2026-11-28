@@ -34,7 +34,9 @@ exports.hasDomesticHotWater = hasDomesticHotWater;
 exports.hasSpaceHeating = hasSpaceHeating;
 exports.hasUsableHeatingLoop = hasUsableHeatingLoop;
 exports.decodeChannel = decodeChannel;
+exports.unitCountOf = unitCountOf;
 const settings_1 = require("../settings");
+const records_1 = require("../utils/records");
 const temperature_1 = require("../utils/temperature");
 /**
  * `unitType` to family.
@@ -101,18 +103,18 @@ function isAbsentProbe(raw) {
 }
 /** Read the channel descriptions out of a `channelinfo` frame. */
 function parseChannelInfo(frame) {
-    const list = asRecord(asRecord(asRecord(frame)?.response)?.channelInfo)?.channelList;
+    const list = (0, records_1.asRecord)((0, records_1.asRecord)((0, records_1.asRecord)(frame)?.response)?.channelInfo)?.channelList;
     if (!Array.isArray(list)) {
         return [];
     }
     const found = new Map();
     for (const entry of list) {
-        const wrapper = asRecord(entry);
-        const channel = asRecord(wrapper?.channel) ?? wrapper;
+        const wrapper = (0, records_1.asRecord)(entry);
+        const channel = (0, records_1.asRecord)(wrapper?.channel) ?? wrapper;
         if (channel === undefined) {
             continue;
         }
-        const channelNumber = readInteger(wrapper?.channelNumber ?? channel.channelNumber);
+        const channelNumber = (0, records_1.readInteger)(wrapper?.channelNumber ?? channel.channelNumber);
         if (channelNumber === undefined) {
             continue;
         }
@@ -124,12 +126,12 @@ function parseChannelInfo(frame) {
 }
 /** Read the channel state out of a `channelstatus` frame. */
 function parseChannelStatus(frame) {
-    const wrapper = asRecord(asRecord(asRecord(frame)?.response)?.channelStatus);
+    const wrapper = (0, records_1.asRecord)((0, records_1.asRecord)((0, records_1.asRecord)(frame)?.response)?.channelStatus);
     if (wrapper === undefined) {
         return undefined;
     }
-    const channel = asRecord(wrapper.channel) ?? wrapper;
-    const channelNumber = readInteger(wrapper.channelNumber);
+    const channel = (0, records_1.asRecord)(wrapper.channel) ?? wrapper;
+    const channelNumber = (0, records_1.readInteger)(wrapper.channelNumber);
     if (channelNumber === undefined) {
         return undefined;
     }
@@ -144,7 +146,7 @@ function scaleOf(info) {
 }
 /** The family an appliance belongs to, from either frame. */
 function familyOf(raw) {
-    const unitType = readInteger(raw.unitType);
+    const unitType = (0, records_1.readInteger)(raw.unitType);
     return (unitType === undefined ? undefined : FAMILY_BY_UNIT_TYPE[unitType]) ?? 'UNKNOWN';
 }
 /**
@@ -193,8 +195,8 @@ function hasUsableHeatingLoop(description) {
     if (!isFlagOn(description.heatControl)) {
         return false;
     }
-    const min = readInteger(description.setupHeatTempMin);
-    const max = readInteger(description.setupHeatTempMax);
+    const min = (0, records_1.readInteger)(description.setupHeatTempMin);
+    const max = (0, records_1.readInteger)(description.setupHeatTempMax);
     return min !== undefined && max !== undefined && max > min;
 }
 /**
@@ -222,7 +224,7 @@ function decodeChannel(input) {
         channelNumber: status.channelNumber,
         family: familyOf(description),
         scale,
-        unitCount: clampUnitCount(readInteger(description.unitCount) ?? readInteger(state.unitCount)),
+        unitCount: clampUnitCount((0, records_1.readInteger)(description.unitCount) ?? (0, records_1.readInteger)(state.unitCount)),
         power: isFlagOn(state.powerStatus),
         heating: isFlagOn(state.heatStatus),
         // The enable flag, not the burner. No field in this frame distinguishes
@@ -260,12 +262,12 @@ function decodeChannel(input) {
 }
 /** Every unit status the frame named, skipping entries that are not objects. */
 function unitStatusList(state) {
-    const list = asRecord(state.unitInfo)?.unitStatusList;
+    const list = (0, records_1.asRecord)(state.unitInfo)?.unitStatusList;
     if (!Array.isArray(list)) {
         return [];
     }
     return list.flatMap((entry) => {
-        const record = asRecord(entry);
+        const record = (0, records_1.asRecord)(entry);
         return record === undefined ? [] : [record];
     });
 }
@@ -283,14 +285,14 @@ function firstUnitStatus(state) {
 /** The first unit reporting a non-zero error, or the first unit if none is. */
 function firstFaultedUnit(state) {
     const units = unitStatusList(state);
-    return units.find((unit) => (readInteger(unit.errorCode) ?? 0) !== 0) ?? units[0];
+    return units.find((unit) => ((0, records_1.readInteger)(unit.errorCode) ?? 0) !== 0) ?? units[0];
 }
 function readUnitReadings(unit, faulted = unit) {
     const readings = {
-        errorCode: readInteger(faulted?.errorCode) ?? 0,
-        subErrorCode: readInteger(faulted?.subErrorCode) ?? 0,
+        errorCode: (0, records_1.readInteger)(faulted?.errorCode) ?? 0,
+        subErrorCode: (0, records_1.readInteger)(faulted?.subErrorCode) ?? 0,
     };
-    const controllerVersion = readInteger(unit?.controllerVersion);
+    const controllerVersion = (0, records_1.readInteger)(unit?.controllerVersion);
     if (controllerVersion !== undefined) {
         readings.controllerVersion = controllerVersion;
     }
@@ -309,6 +311,30 @@ function clampUnitCount(value) {
     return Math.min(value, settings_1.MAX_UNITS);
 }
 /**
+ * How many units a channel description reports, bounded to {@link MAX_UNITS}.
+ *
+ * The only reader of `unitCount` for a request. The status request asks for
+ * units `1..unitCount`, so the bound has to apply here, where the request is
+ * built, and not only where an observation is decoded.
+ */
+function unitCountOf(description) {
+    return clampUnitCount((0, records_1.readInteger)(description?.unitCount));
+}
+/** The readings an appliance may or may not report, set only when it does. */
+const OPTIONAL_READINGS = [
+    'dhwSetpoint',
+    'dhwMin',
+    'dhwMax',
+    'heatSetpoint',
+    'heatMin',
+    'heatMax',
+    'dhwOutlet',
+    'dhwInlet',
+    'heatSupply',
+    'heatReturn',
+    'outdoor',
+];
+/**
  * Copy only the defined entries.
  *
  * `exactOptionalPropertyTypes` is not on, but the distinction still matters at
@@ -318,17 +344,10 @@ function clampUnitCount(value) {
  * what the appliance actually reported.
  */
 function assignDefined(target, values) {
-    for (const [key, value] of Object.entries(values)) {
+    for (const key of OPTIONAL_READINGS) {
+        const value = values[key];
         if (value !== undefined) {
             target[key] = value;
         }
     }
-}
-function asRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? value
-        : undefined;
-}
-function readInteger(value) {
-    return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined;
 }

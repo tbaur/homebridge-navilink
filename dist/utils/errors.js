@@ -19,7 +19,7 @@
  * error message or it does not reach it at all.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CircuitBreakerError = exports.ControlRejectedError = exports.ConnectionError = exports.ProtocolError = exports.AuthenticationError = void 0;
+exports.CircuitBreakerError = exports.GatewayNotFoundError = exports.ControlRejectedError = exports.ConnectionError = exports.ProtocolError = exports.AuthenticationError = void 0;
 exports.describeError = describeError;
 const redact_1 = require("./redact");
 /** Longest description produced, so a hostile endpoint cannot flood the log. */
@@ -124,6 +124,21 @@ class ControlRejectedError extends Error {
     }
 }
 exports.ControlRejectedError = ControlRejectedError;
+/**
+ * The account lists no gateway that any configured appliance belongs to.
+ *
+ * Separate from a cloud fault because the likely cause is the configuration,
+ * which no number of retries will fix. The session still retries, because a
+ * cloud that briefly returns a short device list looks the same, but it backs
+ * off much further and says so once rather than on every attempt.
+ */
+class GatewayNotFoundError extends Error {
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'GatewayNotFoundError';
+    }
+}
+exports.GatewayNotFoundError = GatewayNotFoundError;
 /**
  * The REST circuit breaker is open, so this call was not sent.
  *

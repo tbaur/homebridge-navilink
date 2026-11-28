@@ -69,7 +69,6 @@ class NaviLinkPlatform {
     hasAnnouncedPagerDuty = false;
     /** The missing-storage warning is once per process. */
     hasWarnedMissingSignalStorage = false;
-    platformConfig;
     diagnostics;
     diagnosticsTimer;
     lastDiagnosticsHealth = null;
@@ -78,16 +77,17 @@ class NaviLinkPlatform {
     /** True between the cloud going quiet and the next observation. */
     cloudOffline = false;
     lastOutageWarnAt = 0;
+    /** Appliances that went quiet while the broker stayed up, until they report again. */
+    staleDevices = new Set();
     constructor(log, config, api) {
         this.log = log;
         this.api = api;
         this.Service = api.hap.Service;
         this.Characteristic = api.hap.Characteristic;
         this.pluginVersion = (0, settings_1.readPluginVersion)(log);
-        this.platformConfig = config;
         this.diagnostics = new collector_1.DiagnosticsCollector({
             pluginVersion: this.pluginVersion,
-            config: this.platformConfig,
+            config,
         });
         const result = (0, utils_1.validateConfig)(config);
         for (const warning of result.warnings) {
@@ -111,7 +111,9 @@ class NaviLinkPlatform {
         const account = result.account;
         api.on('didFinishLaunching', () => this.start(account, result.devices));
         api.on('shutdown', () => {
-            void this.stop();
+            this.stop().catch((error) => {
+                this.log.debug(`shutdown did not finish cleanly: ${(0, utils_1.describeError)(error)}`);
+            });
         });
     }
     get hap() {
@@ -389,6 +391,7 @@ class NaviLinkPlatform {
     // --- Fan-out ----------------------------------------------------------------
     distribute(deviceId, observation, reason) {
         this.noteCloudReachable();
+        this.noteDeviceReporting(deviceId);
         const model = this.modelFor(deviceId);
         const firmware = this.session?.firmwareFor(deviceId);
         for (const handler of this.handlers.values()) {
@@ -424,13 +427,37 @@ class NaviLinkPlatform {
             handler.noteUnreachable(error);
         }
     }
-    /** One appliance has gone quiet while the broker is still connected. */
+    /**
+     * One appliance has gone quiet while the broker is still connected.
+     *
+     * Said once, at warn, with a matching line when it reports again. Without
+     * it the tiles go to No Response and the log says nothing above debug,
+     * which is the hardest kind of failure to report.
+     */
     markDeviceUnreachable(deviceId) {
+        if (!this.staleDevices.has(deviceId)) {
+            this.staleDevices.add(deviceId);
+            this.log.warn(`${this.labelFor(deviceId)}: not reporting; No Response until it does`);
+        }
         for (const handler of this.handlers.values()) {
             if (handler.deviceId === deviceId) {
                 handler.noteUnreachable(new Error('the appliance has not reported recently'));
             }
         }
+    }
+    /** The other half of {@link markDeviceUnreachable}. */
+    noteDeviceReporting(deviceId) {
+        if (this.staleDevices.delete(deviceId)) {
+            this.log.info(`${this.labelFor(deviceId)}: reporting again`);
+        }
+    }
+    /** The configured name for a log line, or a masked gateway if there is none. */
+    labelFor(deviceId) {
+        const name = this.devices.get(deviceId)?.name;
+        if (name !== undefined) {
+            return (0, utils_1.forLog)(name);
+        }
+        return (0, utils_1.labelAppliance)({ mac: (0, identity_1.parseDeviceId)(deviceId)?.mac ?? '' });
     }
     /**
      * The cloud is answering again.
@@ -448,9 +475,6 @@ class NaviLinkPlatform {
         this.log.info(`${utils_1.MQTT_CHANNEL} recovered`);
     }
     // --- AccessoryHost ----------------------------------------------------------
-    deviceFor(deviceId) {
-        return this.devices.get(deviceId);
-    }
     observationFor(deviceId) {
         return this.disabled ? undefined : this.session?.observationFor(deviceId);
     }

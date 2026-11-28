@@ -106,6 +106,4 @@ export declare class CircuitBreaker {
      *   re-opens the breaker so the probe slot cannot wedge.
      */
     execute<T>(fn: () => Promise<T>, isFailure?: (error: unknown) => boolean): Promise<T>;
-    /** Create a wrapped version of a function with circuit breaker protection. */
-    wrap<T extends unknown[], R>(fn: (...args: T) => Promise<R>, isFailure?: (error: unknown) => boolean): (...args: T) => Promise<R>;
 }

@@ -76,6 +76,19 @@ export declare class ControlRejectedError extends Error {
     });
 }
 /**
+ * The account lists no gateway that any configured appliance belongs to.
+ *
+ * Separate from a cloud fault because the likely cause is the configuration,
+ * which no number of retries will fix. The session still retries, because a
+ * cloud that briefly returns a short device list looks the same, but it backs
+ * off much further and says so once rather than on every attempt.
+ */
+export declare class GatewayNotFoundError extends Error {
+    constructor(message: string, options?: {
+        cause?: unknown;
+    });
+}
+/**
  * The REST circuit breaker is open, so this call was not sent.
  *
  * Callers should wait {@link retryAfterMs} before trying again. The session

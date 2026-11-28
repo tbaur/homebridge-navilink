@@ -27,8 +27,10 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.NaviLinkRest = void 0;
+exports.readFirmwareFor = readFirmwareFor;
 const settings_1 = require("../settings");
 const errors_1 = require("../utils/errors");
+const records_1 = require("../utils/records");
 const circuit_breaker_1 = require("./circuit-breaker");
 const http_1 = require("./http");
 /**
@@ -92,9 +94,9 @@ class NaviLinkRest {
         return this.guarded(async () => {
             const response = await this.call('/user/sign-in', { userId: email, password });
             const body = this.readBody(response.body, 'sign-in');
-            const data = asRecord(body.data);
-            const token = asRecord(data?.token);
-            const accessToken = asNonEmptyString(token?.accessToken);
+            const data = (0, records_1.asRecord)(body.data);
+            const token = (0, records_1.asRecord)(data?.token);
+            const accessToken = (0, records_1.asNonEmptyString)(token?.accessToken);
             if (accessToken === undefined || token === undefined || data === undefined) {
                 // Deliberately not keyed on the status code. **This API answers a
                 // rejected password with HTTP 200** and an error in the body, so a
@@ -104,9 +106,9 @@ class NaviLinkRest {
                 // discriminator, so that is what decides success here.
                 throw this.signInFailure(response.status, body);
             }
-            const accessKeyId = asNonEmptyString(token.accessKeyId);
-            const secretKey = asNonEmptyString(token.secretKey);
-            const sessionToken = asNonEmptyString(token.sessionToken);
+            const accessKeyId = (0, records_1.asNonEmptyString)(token.accessKeyId);
+            const secretKey = (0, records_1.asNonEmptyString)(token.secretKey);
+            const sessionToken = (0, records_1.asNonEmptyString)(token.sessionToken);
             if (accessKeyId === undefined || secretKey === undefined || sessionToken === undefined) {
                 throw new errors_1.ProtocolError('the sign-in response carried no AWS IoT credentials, so live status is not available');
             }
@@ -117,7 +119,7 @@ class NaviLinkRest {
             return {
                 userSeq,
                 accessToken,
-                refreshToken: asNonEmptyString(token.refreshToken),
+                refreshToken: (0, records_1.asNonEmptyString)(token.refreshToken),
                 credentials: {
                     accessKeyId,
                     secretKey,
@@ -165,7 +167,7 @@ class NaviLinkRest {
             const data = body.data;
             const raw = Array.isArray(data)
                 ? data
-                : (asRecord(data)?.deviceList ?? asRecord(data)?.devices);
+                : ((0, records_1.asRecord)(data)?.deviceList ?? (0, records_1.asRecord)(data)?.devices);
             if (!Array.isArray(raw)) {
                 throw new errors_1.ProtocolError('the device list response did not contain a list of devices');
             }
@@ -202,8 +204,8 @@ class NaviLinkRest {
             return undefined;
         }
         const body = this.readBody(response.body, 'device info');
-        const info = asRecord(asRecord(body.data)?.deviceInfo);
-        return asNonEmptyString(info?.fwVersion);
+        const info = (0, records_1.asRecord)((0, records_1.asRecord)(body.data)?.deviceInfo);
+        return (0, records_1.asNonEmptyString)(info?.fwVersion);
     }
     async call(path, body, accessToken) {
         // The path, never the body: the body of the very first call is the
@@ -237,24 +239,7 @@ class NaviLinkRest {
      * slot cannot wedge.
      */
     async guarded(work) {
-        if (!this.circuitBreaker.canRequest()) {
-            const status = this.circuitBreaker.getStatus();
-            throw new errors_1.CircuitBreakerError(status.remainingResetTime ?? circuit_breaker_1.DEFAULT_CIRCUIT_BREAKER_CONFIG.resetTimeout);
-        }
-        if (this.circuitBreaker.state === circuit_breaker_1.CircuitState.HALF_OPEN) {
-            this.circuitBreaker.trackHalfOpenRequest();
-        }
-        try {
-            const result = await work();
-            this.circuitBreaker.recordSuccess();
-            return result;
-        }
-        catch (error) {
-            if (this.circuitBreaker.state === circuit_breaker_1.CircuitState.HALF_OPEN || isCircuitBreakerFailure(error)) {
-                this.circuitBreaker.recordFailure();
-            }
-            throw error;
-        }
+        return this.circuitBreaker.execute(work, isCircuitBreakerFailure);
     }
     /**
      * Surface circuit-breaker transitions so operators can see when NaviLink
@@ -273,7 +258,7 @@ class NaviLinkRest {
     }
     readBody(text, what) {
         const parsed = (0, http_1.parseJsonBody)(text);
-        const record = asRecord(parsed);
+        const record = (0, records_1.asRecord)(parsed);
         if (record === undefined) {
             throw new errors_1.ProtocolError(`the ${what} response was not a JSON object`);
         }
@@ -289,7 +274,7 @@ class NaviLinkRest {
      * not a reason to require the user to restart Homebridge.
      */
     signInFailure(status, body) {
-        const message = asNonEmptyString(body.msg)?.toUpperCase() ?? '';
+        const message = (0, records_1.asNonEmptyString)(body.msg)?.toUpperCase() ?? '';
         if (message.includes('USER_NOT_FOUND')) {
             return new errors_1.AuthenticationError('NaviLink does not recognise that email address', { credentialsRejected: true });
         }
@@ -334,8 +319,8 @@ class NaviLinkRest {
      */
     readListedDevice(entry) {
         // Both a wrapped and a bare shape have been seen in the wild.
-        const record = asRecord(asRecord(entry)?.deviceInfo) ?? asRecord(entry);
-        const macAddress = asNonEmptyString(record?.macAddress)?.toLowerCase();
+        const record = (0, records_1.asRecord)((0, records_1.asRecord)(entry)?.deviceInfo) ?? (0, records_1.asRecord)(entry);
+        const macAddress = (0, records_1.asNonEmptyString)(record?.macAddress)?.toLowerCase();
         if (record === undefined || macAddress === undefined) {
             this.log.debug('skipping device-list entry: no MAC');
             return undefined;
@@ -345,12 +330,39 @@ class NaviLinkRest {
             additionalValue: typeof record.additionalValue === 'string' ? record.additionalValue : '',
             deviceType: typeof record.deviceType === 'number' ? record.deviceType : 1,
             homeSeq: String(record.homeSeq ?? ''),
-            deviceName: asNonEmptyString(record.deviceName) ?? 'NaviLink',
+            deviceName: (0, records_1.asNonEmptyString)(record.deviceName) ?? 'NaviLink',
             connected: typeof record.connected === 'number' ? record.connected : 0,
         };
     }
 }
 exports.NaviLinkRest = NaviLinkRest;
+/**
+ * Read the firmware of each gateway, skipping any that will not say.
+ *
+ * Firmware is a nicety, so one gateway's failure is a debug line and not a
+ * reason to lose the others'. Shared by the session and by discovery, which
+ * both want the same map.
+ */
+async function readFirmwareFor(rest, log, input) {
+    const byMac = new Map();
+    for (const gateway of input.gateways) {
+        try {
+            const firmware = await rest.readFirmware({
+                email: input.email,
+                accessToken: input.accessToken,
+                macAddress: gateway.macAddress,
+                additionalValue: gateway.additionalValue,
+            });
+            if (firmware !== undefined) {
+                byMac.set(gateway.macAddress, firmware);
+            }
+        }
+        catch (error) {
+            log.debug(`could not read gateway firmware: ${(0, errors_1.describeError)(error)}`);
+        }
+    }
+    return byMac;
+}
 /**
  * Errors that should count against the circuit breaker: the cloud could not
  * be reached, or it answered with something we cannot parse. A rejected
@@ -361,7 +373,7 @@ function isCircuitBreakerFailure(error) {
 }
 /** Describe an API failure without quoting a body that may hold a token. */
 function describeApiFailure(status, body) {
-    const message = asNonEmptyString(body.msg);
+    const message = (0, records_1.asNonEmptyString)(body.msg);
     const code = typeof body.code === 'number' ? body.code : undefined;
     if (message !== undefined) {
         return `${message}${code === undefined ? '' : ` (code ${code})`}`;
@@ -380,17 +392,9 @@ function readUserSeq(data) {
     if (typeof direct === 'string' || typeof direct === 'number') {
         return String(direct);
     }
-    const nested = asRecord(data.userInfo)?.userSeq;
+    const nested = (0, records_1.asRecord)(data.userInfo)?.userSeq;
     if (typeof nested === 'string' || typeof nested === 'number') {
         return String(nested);
     }
     return undefined;
-}
-function asRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? value
-        : undefined;
-}
-function asNonEmptyString(value) {
-    return typeof value === 'string' && value.length > 0 ? value : undefined;
 }

@@ -17,6 +17,22 @@
  */
 import type { PlatformAccessory } from 'homebridge';
 import type { AccessoryContext, ResolvedAccessory } from '../types';
+import type { TemperatureScale } from './temperature';
+/**
+ * The scale a cached context last recorded, if it recorded a valid one.
+ *
+ * Read on every status frame and on display-unit reads, so it narrows the one
+ * field rather than parsing (and minting a serial number for) the whole
+ * context.
+ */
+export declare function readContextScale(value: unknown): TemperatureScale | undefined;
+/**
+ * Write fields into an accessory's persisted context.
+ *
+ * The one place a typed patch meets Homebridge's untyped context object, so
+ * no caller needs a cast to write it.
+ */
+export declare function updateAccessoryContext(accessory: PlatformAccessory, patch: Partial<AccessoryContext>): void;
 /** A cached context, or undefined when it is unusable. */
 export declare function parseAccessoryContext(value: unknown): AccessoryContext | undefined;
 /**

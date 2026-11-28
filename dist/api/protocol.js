@@ -34,7 +34,8 @@
  * this plugin sends can be asserted on byte for byte in a test.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ON_DEMAND_WARMUP = exports.OnOff = exports.ControlMode = exports.Command = exports.PROTOCOL_VERSION = void 0;
+exports.OnOff = exports.ControlMode = exports.Command = exports.PROTOCOL_VERSION = void 0;
+exports.requestContextFor = requestContextFor;
 exports.channelInfoRequest = channelInfoRequest;
 exports.channelStatusRequest = channelStatusRequest;
 exports.controlRequest = controlRequest;
@@ -75,10 +76,8 @@ exports.Command = {
     DHW_TEMPERATURE: 0x0200_0003,
     /** Set the space-heating water setpoint. */
     HEAT_TEMPERATURE: 0x0200_0004,
-    /** Start, stop or warm up the recirculation pump. */
+    /** Start or stop the recirculation pump. */
     ON_DEMAND: 0x0200_0005,
-    /** Set the recirculation setpoint. */
-    RECIRCULATION_TEMPERATURE: 0x0200_0007,
 };
 /**
  * The `control.mode` string that accompanies each write command.
@@ -95,7 +94,6 @@ exports.ControlMode = {
     DHW_TEMPERATURE: 'DHWTemperature',
     HEAT_TEMPERATURE: 'heatTemperature',
     ON_DEMAND: 'onDemand',
-    RECIRCULATION_TEMPERATURE: 'recirculation',
 };
 /**
  * The appliance's boolean encoding.
@@ -108,8 +106,22 @@ exports.OnOff = {
     ON: 1,
     OFF: 2,
 };
-/** On-demand recirculation takes a third value the other flags do not. */
-exports.ON_DEMAND_WARMUP = 3;
+/**
+ * The context every request to one gateway carries.
+ *
+ * Built in one place for the session and for discovery, so the two cannot
+ * disagree about how a gateway is addressed.
+ */
+function requestContextFor(gateway, session) {
+    return {
+        macAddress: gateway.macAddress,
+        deviceType: gateway.deviceType,
+        homeSeq: gateway.homeSeq,
+        additionalValue: gateway.additionalValue,
+        userSeq: session.userSeq,
+        clientId: session.clientId,
+    };
+}
 /** The envelope, with the caller's request inside it. */
 function envelope(input) {
     const { context, request, requestTopic, responseTopic } = input;

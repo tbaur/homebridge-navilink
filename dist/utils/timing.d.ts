@@ -48,7 +48,7 @@ export declare const TIMED_OUT: unique symbol;
  */
 export declare function raceTimeout<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT>;
 /**
- * Exponential backoff with full jitter.
+ * Exponential backoff with full jitter above a floor.
  *
  * Full jitter rather than a fixed delay, and not only to be tidy: this plugin
  * talks to a vendor's shared cloud, so every installation that loses its
@@ -57,6 +57,10 @@ export declare function raceTimeout<T>(work: Promise<T>, ms: number): Promise<T 
  * service came back. Randomising over the whole window, not around it,
  * is what spreads a fleet out.
  *
+ * The window starts at `floorMs` rather than at zero. Pure full jitter can
+ * draw a delay of a few milliseconds, which turns a retry loop into a tight
+ * one exactly when the far end is struggling.
+ *
  * The exponent is capped before it is applied so that a long outage cannot turn
  * the shift into an overflow.
  */
@@ -64,5 +68,6 @@ export declare function backoffDelayMs(input: {
     attempt: number;
     baseMs: number;
     maxMs: number;
+    floorMs?: number;
     random?: () => number;
 }): number;

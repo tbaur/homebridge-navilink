@@ -53,8 +53,14 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     /** The pending coalesced write, if the dial is still moving. */
     pendingSetpointCelsius;
     coalesceTimer;
-    /** True from the start of a send until it settles, so a stale frame cannot undo it. */
-    writeInFlight = false;
+    /**
+     * Sends started and not yet settled, so a stale frame cannot undo them.
+     *
+     * A count rather than a flag: a second drag can finish while the first send
+     * is still in flight, and the first one settling must not declare the
+     * second one done.
+     */
+    writesInFlight = 0;
     /**
      * What HomeKit was last told the target is.
      *
@@ -115,8 +121,19 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             clearTimeout(this.coalesceTimer);
             this.coalesceTimer = undefined;
         }
-        this.writeInFlight = false;
+        this.writesInFlight = 0;
         super.stop();
+    }
+    /**
+     * Forget the setpoint shown optimistically.
+     *
+     * Once the appliance is out of reach, the value the user dragged to is not
+     * a reading either. Left in place it would answer the next read after the
+     * appliance comes back, before any frame has confirmed it.
+     */
+    noteUnreachable(error) {
+        this.optimisticTargetCelsius = undefined;
+        super.noteUnreachable(error);
     }
     /** False when this accessory has no hardware behind it. */
     isCommandable(_observation) {
@@ -154,10 +171,12 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         return (0, utils_1.nativeToCelsius)(native, observation.scale);
     }
     readTargetTemperature() {
+        // Reachability first. The optimistic value is what the user chose, not a
+        // reading, so it is only worth showing while the appliance is there.
+        const observation = this.requireObservedState();
         if (this.optimisticTargetCelsius !== undefined) {
             return this.optimisticTargetCelsius;
         }
-        const observation = this.requireObservedState();
         const native = this.readSetpoint(observation);
         if (native === undefined) {
             throw this.communicationFailure();
@@ -172,15 +191,14 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
                 ? TemperatureDisplayUnits.CELSIUS
                 : TemperatureDisplayUnits.FAHRENHEIT;
         }
-        const stored = this.accessory.context.scale;
-        return stored === 'celsius'
+        return (0, utils_1.readContextScale)(this.accessory.context) === 'celsius'
             ? TemperatureDisplayUnits.CELSIUS
             : TemperatureDisplayUnits.FAHRENHEIT;
     }
     /** Honour the last observed scale before the first frame arrives. */
     applyStoredDisplayUnits() {
-        const stored = this.accessory.context.scale;
-        if (stored !== 'celsius' && stored !== 'fahrenheit') {
+        const stored = (0, utils_1.readContextScale)(this.accessory.context);
+        if (stored === undefined) {
             return;
         }
         const { TemperatureDisplayUnits } = this.host.hap.Characteristic;
@@ -234,7 +252,11 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         }
         this.coalesceTimer = setTimeout(() => {
             this.coalesceTimer = undefined;
-            void this.flushSetpoint();
+            this.flushSetpoint().catch((error) => {
+                // `flushSetpoint` handles its own failures; this is the backstop that
+                // keeps a bug from becoming an unhandled rejection.
+                this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: flush failed: ${(0, utils_1.describeError)(error)}`);
+            });
         }, settings_1.SETPOINT_COALESCE_MS);
         this.coalesceTimer.unref?.();
     }
@@ -265,13 +287,15 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             min: limits.min,
             max: limits.max,
         });
-        this.writeInFlight = true;
+        this.writesInFlight += 1;
         try {
             await this.sendSetpoint(native);
-            // Adopted immediately so the tile settles on what the appliance will
-            // hold, rather than on the Celsius value the user happened to drag to.
+            // The patch below is what the tile shows from here: the session adopts
+            // it and hands it back as a `post-set` observation. The dragged-to
+            // Celsius value has done its job, and keeping it would let it outlive
+            // the appliance answering, or the appliance going away.
+            this.optimisticTargetCelsius = undefined;
             this.host.noteOptimisticWrite(this.deviceId, this.optimisticSetpointPatch(native));
-            this.optimisticTargetCelsius = (0, utils_1.nativeToCelsius)(native, observation.scale);
             this.logAction('SET', (0, utils_1.formatNative)(native, observation.scale));
         }
         catch (error) {
@@ -280,7 +304,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.revertTargetTemperature();
         }
         finally {
-            this.writeInFlight = false;
+            this.writesInFlight = Math.max(0, this.writesInFlight - 1);
         }
     }
     restoreTargetState() {
@@ -331,7 +355,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     /** True while a write is in flight, so a stale frame cannot undo it. */
     isSettling(reason) {
         return reason !== 'post-set'
-            && (this.writeInFlight
+            && (this.writesInFlight > 0
                 || this.pendingSetpointCelsius !== undefined
                 || this.coalesceTimer !== undefined);
     }

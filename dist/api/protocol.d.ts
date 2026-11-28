@@ -63,10 +63,8 @@ export declare const Command: {
     readonly DHW_TEMPERATURE: 33554435;
     /** Set the space-heating water setpoint. */
     readonly HEAT_TEMPERATURE: 33554436;
-    /** Start, stop or warm up the recirculation pump. */
+    /** Start or stop the recirculation pump. */
     readonly ON_DEMAND: 33554437;
-    /** Set the recirculation setpoint. */
-    readonly RECIRCULATION_TEMPERATURE: 33554439;
 };
 /**
  * The `control.mode` string that accompanies each write command.
@@ -83,7 +81,6 @@ export declare const ControlMode: {
     readonly DHW_TEMPERATURE: "DHWTemperature";
     readonly HEAT_TEMPERATURE: "heatTemperature";
     readonly ON_DEMAND: "onDemand";
-    readonly RECIRCULATION_TEMPERATURE: "recirculation";
 };
 /**
  * The appliance's boolean encoding.
@@ -96,13 +93,28 @@ export declare const OnOff: {
     readonly ON: 1;
     readonly OFF: 2;
 };
-/** On-demand recirculation takes a third value the other flags do not. */
-export declare const ON_DEMAND_WARMUP = 3;
 /** What one request needs to address a gateway. */
 export interface RequestContext extends TopicIdentity {
     /** The opaque discriminator from the device list. Often an empty string. */
     additionalValue: string;
 }
+/** What the device list says about one gateway, as far as addressing goes. */
+export interface GatewayAddress {
+    macAddress: string;
+    deviceType: number;
+    homeSeq: string;
+    additionalValue: string;
+}
+/**
+ * The context every request to one gateway carries.
+ *
+ * Built in one place for the session and for discovery, so the two cannot
+ * disagree about how a gateway is addressed.
+ */
+export declare function requestContextFor(gateway: GatewayAddress, session: {
+    userSeq: string;
+    clientId: string;
+}): RequestContext;
 /** A frame ready to publish: where it goes, and what it says. */
 export interface OutboundFrame {
     topic: string;

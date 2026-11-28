@@ -165,9 +165,15 @@ export declare function encodeDisconnect(): Uint8Array;
  * length field itself. A decoder that assumed one frame is one packet works
  * perfectly on a quiet connection and corrupts under load, which is the worst
  * possible failure schedule.
+ *
+ * Received bytes are kept as a list of chunks and joined only once a whole
+ * packet is present. Joining on every arrival would copy a large packet's
+ * prefix again for each fragment, which is quadratic in the number of
+ * fragments.
  */
 export declare class PacketDecoder {
-    private buffer;
+    private chunks;
+    private length;
     /**
      * Add received bytes and return every complete packet now available.
      *
@@ -178,4 +184,10 @@ export declare class PacketDecoder {
     push(chunk: Uint8Array): DecodedPacket[];
     /** Bytes held pending the rest of a packet. Exposed for tests and diagnostics. */
     get pending(): number;
+    /** The first `count` bytes, without consuming them. */
+    private peek;
+    /** Remove and return the first `count` bytes. Copies only when they span chunks. */
+    private take;
+    /** Copy `count` bytes from the front of the chunk list, optionally consuming them. */
+    private copyOut;
 }

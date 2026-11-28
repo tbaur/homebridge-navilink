@@ -26,7 +26,7 @@
  * conversation with the cloud, and keeping them apart would mean two
  * implementations of a handshake that is fiddly enough once.
  */
-import { MqttConnection, type MqttConnectionOptions } from './api/mqtt';
+import type { MqttConnection, MqttConnectionOptions } from './api/mqtt';
 import { NaviLinkRest } from './api/rest';
 import { type FrameKind } from './api/topics';
 import type { DiscoveredDevice, PluginLogger } from './types';
@@ -77,23 +77,10 @@ export declare class NaviLinkDiscovery {
     /**
      * Open MQTT, trying both Host header signatures, then run the work.
      *
-     * The connection is closed on every path, including the timeout.
+     * The signature fallback is {@link openIotConnection}, shared with the
+     * session. Only a failure to connect moves on to the next signature: an
+     * error from the work itself is the caller's, and is thrown. The connection
+     * is closed on every path, including the timeout.
      */
     private withMqttSession;
-    /**
-     * One signature attempt. Returns true on success, or the connect error.
-     *
-     * An error after the connection is up is thrown, not returned: that is the
-     * caller's work failing, not a reason to try `:443`.
-     */
-    private tryMqttSession;
-    /**
-     * Read each gateway's firmware, for the card.
-     *
-     * Cosmetic, so a failure is not one: this endpoint answers 403 on some
-     * accounts whose device list works perfectly well. The same endpoint also
-     * carries the installation's street address and coordinates, which is why
-     * it is read through a method that returns only the version.
-     */
-    private readFirmware;
 }

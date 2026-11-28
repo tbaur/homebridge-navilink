@@ -28,7 +28,7 @@
  */
 import type { API, Characteristic, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
 import { type AccessoryHost, type ControlIntent } from './devices';
-import type { ChannelObservation, ResolvedDevice } from './types';
+import type { ChannelObservation } from './types';
 import { describeError } from './utils';
 /** Homebridge's dynamic platform for NaviLink appliances. */
 export declare class NaviLinkPlatform implements DynamicPlatformPlugin, AccessoryHost {
@@ -50,7 +50,6 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     private hasAnnouncedPagerDuty;
     /** The missing-storage warning is once per process. */
     private hasWarnedMissingSignalStorage;
-    private readonly platformConfig;
     private readonly diagnostics;
     private diagnosticsTimer;
     private lastDiagnosticsHealth;
@@ -59,6 +58,8 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     /** True between the cloud going quiet and the next observation. */
     private cloudOffline;
     private lastOutageWarnAt;
+    /** Appliances that went quiet while the broker stayed up, until they report again. */
+    private readonly staleDevices;
     constructor(log: Logging, config: PlatformConfig, api: API);
     get hap(): API['hap'];
     get isReadOnly(): boolean;
@@ -121,8 +122,18 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
      * into eight identical lines saying the same thing.
      */
     private markAllUnreachable;
-    /** One appliance has gone quiet while the broker is still connected. */
+    /**
+     * One appliance has gone quiet while the broker is still connected.
+     *
+     * Said once, at warn, with a matching line when it reports again. Without
+     * it the tiles go to No Response and the log says nothing above debug,
+     * which is the hardest kind of failure to report.
+     */
     private markDeviceUnreachable;
+    /** The other half of {@link markDeviceUnreachable}. */
+    private noteDeviceReporting;
+    /** The configured name for a log line, or a masked gateway if there is none. */
+    private labelFor;
     /**
      * The cloud is answering again.
      *
@@ -131,7 +142,6 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
      * an outage that healed reads exactly like one still in progress.
      */
     private noteCloudReachable;
-    deviceFor(deviceId: string): ResolvedDevice | undefined;
     observationFor(deviceId: string): ChannelObservation | undefined;
     noteOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void;
     /**

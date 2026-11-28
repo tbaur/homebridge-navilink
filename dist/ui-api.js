@@ -21,7 +21,7 @@
  * while a settings page is open.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PLATFORM_NAME = exports.MIN_STATUS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MAX_PASSWORD_LENGTH = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.maskMac = exports.resolveStatusIntervalSec = exports.isValidEmail = exports.parseDeviceId = exports.NaviLinkDiscovery = void 0;
+exports.PLATFORM_NAME = exports.MIN_STATUS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MAX_PASSWORD_LENGTH = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.redactSecrets = exports.maskMac = exports.resolveStatusIntervalSec = exports.isValidEmail = exports.parseDeviceId = exports.NaviLinkDiscovery = void 0;
 var discovery_1 = require("./discovery");
 Object.defineProperty(exports, "NaviLinkDiscovery", { enumerable: true, get: function () { return discovery_1.NaviLinkDiscovery; } });
 var identity_1 = require("./api/identity");
@@ -31,6 +31,7 @@ Object.defineProperty(exports, "isValidEmail", { enumerable: true, get: function
 Object.defineProperty(exports, "resolveStatusIntervalSec", { enumerable: true, get: function () { return validators_1.resolveStatusIntervalSec; } });
 var redact_1 = require("./utils/redact");
 Object.defineProperty(exports, "maskMac", { enumerable: true, get: function () { return redact_1.maskMac; } });
+Object.defineProperty(exports, "redactSecrets", { enumerable: true, get: function () { return redact_1.redactSecrets; } });
 var settings_1 = require("./settings");
 Object.defineProperty(exports, "DEFAULT_STATUS_INTERVAL_SEC", { enumerable: true, get: function () { return settings_1.DEFAULT_STATUS_INTERVAL_SEC; } });
 Object.defineProperty(exports, "MAX_PASSWORD_LENGTH", { enumerable: true, get: function () { return settings_1.MAX_PASSWORD_LENGTH; } });

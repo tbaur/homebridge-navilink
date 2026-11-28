@@ -17,18 +17,38 @@
  * two versions ago".
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.readContextScale = readContextScale;
+exports.updateAccessoryContext = updateAccessoryContext;
 exports.parseAccessoryContext = parseAccessoryContext;
 exports.bindAccessoryContext = bindAccessoryContext;
 const settings_1 = require("../settings");
 const types_1 = require("../types");
+const records_1 = require("./records");
 const serial_1 = require("./serial");
+/**
+ * The scale a cached context last recorded, if it recorded a valid one.
+ *
+ * Read on every status frame and on display-unit reads, so it narrows the one
+ * field rather than parsing (and minting a serial number for) the whole
+ * context.
+ */
+function readContextScale(value) {
+    const scale = (0, records_1.asRecord)(value)?.scale;
+    return scale === 'celsius' || scale === 'fahrenheit' ? scale : undefined;
+}
+/**
+ * Write fields into an accessory's persisted context.
+ *
+ * The one place a typed patch meets Homebridge's untyped context object, so
+ * no caller needs a cast to write it.
+ */
+function updateAccessoryContext(accessory, patch) {
+    Object.assign(accessory.context, patch);
+}
 /** A cached context, or undefined when it is unusable. */
 function parseAccessoryContext(value) {
-    if (typeof value !== 'object' || value === null) {
-        return undefined;
-    }
-    const context = value;
-    if (!(0, types_1.isAccessoryKind)(context.kind) || typeof context.deviceId !== 'string') {
+    const context = (0, records_1.asRecord)(value);
+    if (context === undefined || !(0, types_1.isAccessoryKind)(context.kind) || typeof context.deviceId !== 'string') {
         return undefined;
     }
     const parsed = {
@@ -45,8 +65,9 @@ function parseAccessoryContext(value) {
             : (0, serial_1.newAccessorySerialNumber)(),
         adoptedLegacyUuid: context.adoptedLegacyUuid === true,
     };
-    if (context.scale === 'celsius' || context.scale === 'fahrenheit') {
-        parsed.scale = context.scale;
+    const scale = readContextScale(context);
+    if (scale !== undefined) {
+        parsed.scale = scale;
     }
     return parsed;
 }
@@ -69,6 +90,6 @@ function bindAccessoryContext(input) {
     if (existing?.scale !== undefined) {
         context.scale = existing.scale;
     }
-    Object.assign(accessory.context, context);
+    updateAccessoryContext(accessory, context);
     return context;
 }

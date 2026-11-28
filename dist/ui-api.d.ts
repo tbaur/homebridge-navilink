@@ -22,6 +22,6 @@
 export { NaviLinkDiscovery, type CapturedFrame } from './discovery';
 export { parseDeviceId } from './api/identity';
 export { isValidEmail, resolveStatusIntervalSec } from './utils/validators';
-export { maskMac } from './utils/redact';
+export { maskMac, redactSecrets } from './utils/redact';
 export { DEFAULT_STATUS_INTERVAL_SEC, MAX_PASSWORD_LENGTH, MAX_STATUS_INTERVAL_SEC, MIN_STATUS_INTERVAL_SEC, PLATFORM_NAME, } from './settings';
 export type { DiscoveredDevice } from './types';

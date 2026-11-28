@@ -15,7 +15,7 @@
  * `api/protocol.ts` instead, next to the code that builds the frames.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_PASSWORD_LENGTH = exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.CONTROL_RATE_LIMIT_MS = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_PASSWORD_LENGTH = exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.CONTROL_RATE_LIMIT_MS = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = exports.RECONNECT_STABLE_SESSION_MS = exports.RECONNECT_BACKOFF_FLOOR_MS = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
 exports.readPluginVersion = readPluginVersion;
 /** npm package name. Must match `package.json` `name` for Homebridge to load us. */
 exports.PLUGIN_NAME = 'homebridge-navilink';
@@ -97,6 +97,35 @@ exports.RECONNECT_BACKOFF_BASE_MS = 2_000;
  * than shortening the outage.
  */
 exports.RECONNECT_BACKOFF_MAX_MS = 300_000;
+/**
+ * Shortest reconnect delay jitter may draw.
+ *
+ * Full jitter over `[0, ceiling]` can pick a delay of a few milliseconds,
+ * which is a full sign-in straight after a drop. Half the base delay keeps the
+ * spread and removes the near-zero end of it. A policy choice.
+ */
+exports.RECONNECT_BACKOFF_FLOOR_MS = 1_000;
+/**
+ * How long a session must stay up before a drop starts backoff afresh.
+ *
+ * Without this, a broker that accepts the connection and then drops it at
+ * once (a NAT that kills WebSockets, a policy disconnect) would reset the
+ * backoff on every connect, and the plugin would sign in again every second or
+ * two for as long as that lasted. Every one of those sign-ins succeeds, so the
+ * REST circuit breaker never sees a failure to trip on. Two keepalive periods:
+ * a session that has answered a ping is a working session. A policy choice.
+ */
+exports.RECONNECT_STABLE_SESSION_MS = 2 * exports.MQTT_KEEPALIVE_SEC * 1_000;
+/**
+ * Ceiling for backoff when the account lists none of the configured gateways.
+ *
+ * Usually a configuration mistake, which retrying cannot fix, but a cloud
+ * that briefly returns a short device list looks identical. So the early
+ * retries stay quick and the ceiling is much higher than for an outage: half
+ * an hour rather than five minutes, instead of a full sign-in every five
+ * minutes for as long as the typo stays in the file. A policy choice.
+ */
+exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = 30 * 60 * 1_000;
 /**
  * Default gap between unprompted status requests.
  *

@@ -12,7 +12,9 @@
  * code.
  *
  * **Never invent a reading.** If the appliance has not been heard from, a read
- * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. It is
+ * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. HAP
+ * sends no event for an error, so a controller learns this on its next read;
+ * the read handlers are the whole mechanism, and there is nothing to push. It is
  * tempting to return the last value, or a plausible default, so the Home app
  * looks tidy. Both are worse than a grey tile: an automation cannot tell a
  * remembered 49 °C from a current one, and this plugin drives a gas appliance.
@@ -66,13 +68,19 @@ class BaseAccessory {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: apply failed: ${(0, utils_1.describeError)(error)}`);
         }
     }
-    /** Report that the appliance can no longer be heard from. */
+    /**
+     * Report that the appliance can no longer be heard from.
+     *
+     * Nothing is pushed to HomeKit: HAP has no event for an error. The session
+     * has already dropped the observation, so every read handler now refuses,
+     * and that is what a controller sees on its next read. A subclass that
+     * holds state of its own (an optimistic setpoint) clears it here.
+     */
     noteUnreachable(error) {
         if (this.stopped) {
             return;
         }
         this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: unreachable: ${(0, utils_1.describeError)(error)}`);
-        this.markUnavailable();
     }
     /** Release anything held. After this the accessory ignores every update. */
     stop() {
@@ -110,13 +118,12 @@ class BaseAccessory {
         const started = work();
         // Attached before the race so a later rejection cannot become an unhandled
         // rejection once the race has moved on without it.
-        const settled = started.catch((error) => {
+        started.catch((error) => {
             this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: ${label} failed: ${(0, utils_1.describeError)(error)}`);
         });
         const outcome = await (0, utils_1.raceTimeout)(started, settings_1.HOMEKIT_WRITE_BUDGET_MS);
         if (outcome === utils_1.TIMED_OUT) {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${label} still in flight after ${settings_1.HOMEKIT_WRITE_BUDGET_MS}ms`);
-            void settled;
         }
     }
     /**
@@ -177,8 +184,7 @@ class BaseAccessory {
         if (input.firmware !== undefined && Characteristic.HardwareRevision !== undefined) {
             this.publish(service, Characteristic.HardwareRevision, input.firmware);
         }
-        const context = this.accessory.context;
-        context.model = input.model;
+        (0, utils_1.updateAccessoryContext)(this.accessory, { model: input.model });
     }
     /**
      * Write the Accessory Information service.
@@ -198,33 +204,12 @@ class BaseAccessory {
             .setCharacteristic(Characteristic.FirmwareRevision, this.host.pluginVersion)
             .setCharacteristic(Characteristic.Name, this.displayName);
     }
-    /**
-     * Report No Response immediately.
-     *
-     * HAP only greys a tile when a read throws or a characteristic is updated
-     * with {@link HapStatusError}. The session has already dropped the
-     * observation, so the next GET would fail; this makes the tile follow now.
-     */
-    markUnavailable() {
-        const { HapStatusError, HAPStatus } = this.host.api.hap;
-        const error = new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
-        const infoUuid = this.host.hap.Service.AccessoryInformation.UUID;
-        for (const service of this.accessory.services) {
-            if (service.UUID === infoUuid) {
-                continue;
-            }
-            for (const characteristic of service.characteristics) {
-                characteristic.updateValue(error);
-            }
-        }
-    }
     /** Keep the last observed scale so a restart can honour display units. */
     persistScale(scale) {
-        const context = this.accessory.context;
-        if (context.scale === scale) {
+        if ((0, utils_1.readContextScale)(this.accessory.context) === scale) {
             return;
         }
-        context.scale = scale;
+        (0, utils_1.updateAccessoryContext)(this.accessory, { scale });
     }
 }
 exports.BaseAccessory = BaseAccessory;

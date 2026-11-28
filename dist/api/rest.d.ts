@@ -165,3 +165,18 @@ export declare class NaviLinkRest {
      */
     private readListedDevice;
 }
+/**
+ * Read the firmware of each gateway, skipping any that will not say.
+ *
+ * Firmware is a nicety, so one gateway's failure is a debug line and not a
+ * reason to lose the others'. Shared by the session and by discovery, which
+ * both want the same map.
+ */
+export declare function readFirmwareFor(rest: Pick<NaviLinkRest, 'readFirmware'>, log: PluginLogger, input: {
+    email: string;
+    accessToken: string;
+    gateways: readonly {
+        macAddress: string;
+        additionalValue: string;
+    }[];
+}): Promise<Map<string, string>>;

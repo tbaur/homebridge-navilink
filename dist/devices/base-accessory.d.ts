@@ -11,7 +11,9 @@
  * code.
  *
  * **Never invent a reading.** If the appliance has not been heard from, a read
- * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. It is
+ * throws `SERVICE_COMMUNICATION_FAILURE` and the tile shows No Response. HAP
+ * sends no event for an error, so a controller learns this on its next read;
+ * the read handlers are the whole mechanism, and there is nothing to push. It is
  * tempting to return the last value, or a plausible default, so the Home app
  * looks tidy. Both are worse than a grey tile: an automation cannot tell a
  * remembered 49 °C from a current one, and this plugin drives a gas appliance.
@@ -52,7 +54,14 @@ export declare abstract class BaseAccessory {
     constructor(init: AccessoryInit);
     /** Apply a fresh observation. Called by the platform, never by a subclass. */
     applyObservation(observation: ChannelObservation, reason: RefreshReason): void;
-    /** Report that the appliance can no longer be heard from. */
+    /**
+     * Report that the appliance can no longer be heard from.
+     *
+     * Nothing is pushed to HomeKit: HAP has no event for an error. The session
+     * has already dropped the observation, so every read handler now refuses,
+     * and that is what a controller sees on its next read. A subclass that
+     * holds state of its own (an optimistic setpoint) clears it here.
+     */
     noteUnreachable(error: unknown): void;
     /** Release anything held. After this the accessory ignores every update. */
     stop(): void;
@@ -114,14 +123,6 @@ export declare abstract class BaseAccessory {
     private configureAccessoryInformation;
     /** Apply an observation to this accessory's characteristics. */
     protected abstract updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
-    /**
-     * Report No Response immediately.
-     *
-     * HAP only greys a tile when a read throws or a characteristic is updated
-     * with {@link HapStatusError}. The session has already dropped the
-     * observation, so the next GET would fail; this makes the tile follow now.
-     */
-    protected markUnavailable(): void;
     /** Keep the last observed scale so a restart can honour display units. */
     private persistScale;
 }

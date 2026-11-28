@@ -55,8 +55,14 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     /** The pending coalesced write, if the dial is still moving. */
     private pendingSetpointCelsius;
     private coalesceTimer;
-    /** True from the start of a send until it settles, so a stale frame cannot undo it. */
-    private writeInFlight;
+    /**
+     * Sends started and not yet settled, so a stale frame cannot undo them.
+     *
+     * A count rather than a flag: a second drag can finish while the first send
+     * is still in flight, and the first one settling must not declare the
+     * second one done.
+     */
+    private writesInFlight;
     /**
      * What HomeKit was last told the target is.
      *
@@ -69,6 +75,14 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     private publishedLimits;
     constructor(init: AccessoryInit);
     stop(): void;
+    /**
+     * Forget the setpoint shown optimistically.
+     *
+     * Once the appliance is out of reach, the value the user dragged to is not
+     * a reading either. Left in place it would answer the next read after the
+     * appliance comes back, before any frame has confirmed it.
+     */
+    noteUnreachable(error: unknown): void;
     /** The setpoint this thermostat governs, in the appliance's native scale. */
     protected abstract readSetpoint(observation: ChannelObservation): number | undefined;
     /** The temperature this thermostat reports as current, native scale. */

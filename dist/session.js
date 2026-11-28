@@ -40,10 +40,11 @@ exports.NaviLinkSession = void 0;
 const node_crypto_1 = require("node:crypto");
 const channel_1 = require("./api/channel");
 const identity_1 = require("./api/identity");
-const mqtt_1 = require("./api/mqtt");
+const iot_connection_1 = require("./api/iot-connection");
 const protocol_1 = require("./api/protocol");
 const rest_1 = require("./api/rest");
 const topics_1 = require("./api/topics");
+const control_gate_1 = require("./control-gate");
 const settings_1 = require("./settings");
 const utils_1 = require("./utils");
 /** Owns the plugin's entire relationship with the NaviLink cloud. */
@@ -86,10 +87,28 @@ class NaviLinkSession {
     liveWasDown = false;
     /** True when the current wait ended because this plugin closed the socket. */
     lastCloseWasExpected = false;
+    /**
+     * Spacing and lockout for control commands.
+     *
+     * Owned here rather than by the per-connection gateway record, so a
+     * credential refresh during a lockout does not forget it.
+     */
+    controlGate;
+    /** Gateways already warned about as offline, so an hourly refresh does not repeat it. */
+    warnedOffline = new Set();
+    /** Configured gateways already warned about as missing from the account. */
+    warnedMissing = new Set();
+    /** True once a no-matching-gateway failure has been explained at warn. */
+    hasWarnedNoGateway = false;
     constructor(options) {
         this.options = options;
         this.log = options.log;
         this.now = options.now ?? Date.now;
+        this.controlGate = new control_gate_1.ControlGate({
+            now: this.now,
+            spacingMs: settings_1.CONTROL_RATE_LIMIT_MS,
+            lockoutMs: settings_1.CONTROL_LOCKOUT_MS,
+        });
         this.rest = options.rest ?? new rest_1.NaviLinkRest({
             log: options.log,
             signal: this.abort.signal,
@@ -174,7 +193,12 @@ class NaviLinkSession {
             return;
         }
         this.running = true;
-        void this.runForever();
+        this.runForever().catch((error) => {
+            // The loop catches everything it expects. Reaching here is a bug, and
+            // without this it would surface as an unhandled rejection, which ends
+            // the Homebridge process.
+            this.log.error(`session loop stopped: ${(0, utils_1.describeError)(error)}`);
+        });
     }
     /** Stop the session and release everything it holds. */
     async stop() {
@@ -183,6 +207,9 @@ class NaviLinkSession {
         this.backoffSleep?.interrupt();
         this.abort.abort();
         this.dropConnection();
+        // `dropConnection` detaches before closing, so the close handler will not
+        // wake the loop. Wake it here, or it waits on a session that has ended.
+        this.endSessionWait();
         // A beat, so the DISCONNECT reaches the broker before Homebridge exits and
         // the gateway is not told we vanished when in fact we said goodbye.
         await (0, utils_1.sleep)(50);
@@ -197,20 +224,18 @@ class NaviLinkSession {
      */
     async publishControl(deviceId, spec) {
         const parsed = (0, identity_1.parseDeviceId)(deviceId);
-        const gateway = parsed === undefined ? undefined : this.gateways.get(parsed.mac);
-        const connection = this.connection;
-        if (parsed === undefined || gateway === undefined || connection?.isConnected !== true) {
+        if (parsed === undefined || !this.isControllable(parsed.mac)) {
             throw new utils_1.ControlRejectedError('the appliance is not connected');
         }
-        if (this.now() < gateway.controlLockedUntil) {
-            const seconds = Math.ceil((gateway.controlLockedUntil - this.now()) / 1_000);
-            throw new utils_1.ControlRejectedError(`rate limited; retry in ${seconds}s`);
+        await this.controlGate.acquire(parsed.mac);
+        // Read again after the wait: a credential refresh can replace both the
+        // socket and the gateway record while a command is queued, and the old
+        // socket is closed.
+        const gateway = this.gateways.get(parsed.mac);
+        const connection = this.connection;
+        if (gateway === undefined || connection?.isConnected !== true) {
+            throw new utils_1.ControlRejectedError('the appliance is not connected');
         }
-        const since = this.now() - gateway.lastControlAt;
-        if (since < settings_1.CONTROL_RATE_LIMIT_MS) {
-            await (0, utils_1.sleep)(settings_1.CONTROL_RATE_LIMIT_MS - since);
-        }
-        gateway.lastControlAt = this.now();
         this.options.metrics?.command();
         const frame = spec.build({
             context: gateway.context,
@@ -234,6 +259,10 @@ class NaviLinkSession {
             this.log.debug(`post-control status request failed: ${(0, utils_1.describeError)(error)}`);
         }
     }
+    /** True when this gateway is known and the live connection is up. */
+    isControllable(mac) {
+        return this.gateways.has(mac) && this.connection?.isConnected === true;
+    }
     // --- Lifecycle --------------------------------------------------------------
     /**
      * Sign in, connect, and keep doing so.
@@ -244,9 +273,11 @@ class NaviLinkSession {
     async runForever() {
         let attempt = 0;
         while (this.running) {
+            let maxMs = settings_1.RECONNECT_BACKOFF_MAX_MS;
             try {
                 await this.establish();
-                attempt = 0;
+                this.hasWarnedNoGateway = false;
+                const establishedAt = this.now();
                 await this.waitForSessionEnd();
                 if (!this.running) {
                     return;
@@ -255,10 +286,21 @@ class NaviLinkSession {
                 // immediate, like the sibling plugins' token-refresh reconnect: no
                 // outage line, no backoff, no recovery line for a drop we caused.
                 if (this.lastCloseWasExpected) {
+                    attempt = 0;
                     continue;
                 }
+                // Only a session that stayed up earns a fresh backoff. One the broker
+                // drops straight after accepting it keeps climbing, or the plugin
+                // would sign in again every second or two for as long as that lasts.
+                // See RECONNECT_STABLE_SESSION_MS.
+                attempt = this.now() - establishedAt >= settings_1.RECONNECT_STABLE_SESSION_MS ? 1 : attempt + 1;
             }
             catch (error) {
+                // Nothing from a failed attempt may outlive it. A socket that opened
+                // before a later step failed would otherwise keep polling and
+                // delivering frames through the whole backoff.
+                this.clearTimers();
+                this.dropConnection();
                 if (error instanceof utils_1.AuthenticationError && error.credentialsRejected) {
                     this.stopPermanently(error);
                     return;
@@ -270,20 +312,41 @@ class NaviLinkSession {
                     continue;
                 }
                 attempt += 1;
-                this.log.warn(`session failed: ${(0, utils_1.describeError)(error)}`);
+                if (error instanceof utils_1.GatewayNotFoundError) {
+                    maxMs = settings_1.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS;
+                    this.explainNoGateway(error);
+                }
+                else {
+                    this.log.warn(`session failed: ${(0, utils_1.describeError)(error)}`);
+                }
             }
             if (!this.running) {
                 return;
             }
-            attempt = Math.max(attempt, 1);
             const delay = (0, utils_1.backoffDelayMs)({
-                attempt,
+                attempt: Math.max(attempt, 1),
                 baseMs: settings_1.RECONNECT_BACKOFF_BASE_MS,
-                maxMs: settings_1.RECONNECT_BACKOFF_MAX_MS,
+                maxMs,
+                floorMs: settings_1.RECONNECT_BACKOFF_FLOOR_MS,
                 ...(this.options.random === undefined ? {} : { random: this.options.random }),
             });
             await this.waitToReconnect(delay);
         }
+    }
+    /**
+     * Say once that no configured gateway is on the account.
+     *
+     * Usually a configuration mistake. Repeating it on every retry, for as long
+     * as the mistake stays in the file, would bury every other line.
+     */
+    explainNoGateway(error) {
+        const line = `session failed: ${error.message}; check each appliance id in the settings`;
+        if (this.hasWarnedNoGateway) {
+            this.log.debug(line);
+            return;
+        }
+        this.hasWarnedNoGateway = true;
+        this.log.warn(line);
     }
     /** Sleep the reconnect delay, abortable on shutdown. */
     async waitToReconnect(delayMs) {
@@ -314,7 +377,7 @@ class NaviLinkSession {
         });
         this.adoptGateways(listed, tokens.userSeq);
         if (this.gateways.size === 0) {
-            throw new Error('the account has no gateway matching any configured device');
+            throw new utils_1.GatewayNotFoundError('the account has no gateway matching any configured device');
         }
         await this.readFirmware(tokens.accessToken);
         await this.openConnection(tokens);
@@ -335,31 +398,45 @@ class NaviLinkSession {
                 this.log.debug(`ignoring ${this.nameFor(entry.macAddress)}: not configured`);
                 continue;
             }
-            if (entry.connected !== 2) {
-                this.log.warn(`${this.nameFor(entry.macAddress)}: cloud reports offline; subscribing`);
-            }
-            const context = {
-                macAddress: entry.macAddress,
-                deviceType: entry.deviceType,
-                homeSeq: entry.homeSeq,
-                additionalValue: entry.additionalValue,
-                userSeq,
-                clientId: this.clientId,
-            };
+            this.noteListedState(entry);
+            const context = (0, protocol_1.requestContextFor)(entry, { userSeq, clientId: this.clientId });
             this.gateways.set(entry.macAddress, {
                 listed: entry,
                 topics: (0, topics_1.buildTopics)(context),
                 context,
                 infoByChannel: new Map(),
-                lastControlAt: 0,
-                controlLockedUntil: 0,
             });
         }
         for (const mac of wanted) {
-            if (!this.gateways.has(mac)) {
-                this.log.warn(`${this.nameFor(mac)}: not on this account`);
+            if (this.gateways.has(mac)) {
+                this.warnedMissing.delete(mac);
+                continue;
             }
+            this.warnOncePer(this.warnedMissing, mac, `${this.nameFor(mac)}: not on this account`);
         }
+    }
+    /**
+     * Say when the cloud lists a gateway as offline, once per spell offline.
+     *
+     * The device list is read on every credential refresh, about hourly. A
+     * gateway that stays offline for a week would otherwise repeat the same
+     * warning a hundred and sixty times. Seeing it online again re-arms it.
+     */
+    noteListedState(entry) {
+        if (entry.connected === 2) {
+            this.warnedOffline.delete(entry.macAddress);
+            return;
+        }
+        this.warnOncePer(this.warnedOffline, entry.macAddress, `${this.nameFor(entry.macAddress)}: cloud reports offline; subscribing`);
+    }
+    /** Warn the first time, debug after, until the key is cleared. */
+    warnOncePer(warned, key, line) {
+        if (warned.has(key)) {
+            this.log.debug(line);
+            return;
+        }
+        warned.add(key);
+        this.log.warn(line);
     }
     /**
      * Read each gateway's firmware, once per session.
@@ -374,29 +451,21 @@ class NaviLinkSession {
      * to refuse to run.
      */
     async readFirmware(accessToken) {
-        for (const gateway of this.gateways.values()) {
-            try {
-                const firmware = await this.rest.readFirmware({
-                    email: this.options.account.email,
-                    accessToken,
-                    macAddress: gateway.listed.macAddress,
-                    additionalValue: gateway.listed.additionalValue,
-                });
-                if (firmware !== undefined) {
-                    this.firmwareByMac.set(gateway.listed.macAddress, firmware);
-                    const line = `${this.nameFor(gateway.listed.macAddress)} firmware ${firmware}`;
-                    const key = `${gateway.listed.macAddress}:${firmware}`;
-                    if (this.announcedFirmware.has(key)) {
-                        this.log.debug(line);
-                    }
-                    else {
-                        this.announcedFirmware.add(key);
-                        this.log.info(line);
-                    }
-                }
+        const byMac = await (0, rest_1.readFirmwareFor)(this.rest, this.log, {
+            email: this.options.account.email,
+            accessToken,
+            gateways: [...this.gateways.values()].map((gateway) => gateway.listed),
+        });
+        for (const [mac, firmware] of byMac) {
+            this.firmwareByMac.set(mac, firmware);
+            const line = `${this.nameFor(mac)} firmware ${firmware}`;
+            const key = `${mac}:${firmware}`;
+            if (this.announcedFirmware.has(key)) {
+                this.log.debug(line);
             }
-            catch (error) {
-                this.log.debug(`could not read gateway firmware: ${(0, utils_1.describeError)(error)}`);
+            else {
+                this.announcedFirmware.add(key);
+                this.log.info(line);
             }
         }
     }
@@ -416,53 +485,43 @@ class NaviLinkSession {
     /**
      * Open the MQTT connection, trying both Host header signatures.
      *
-     * The two forms are both defensible readings of the SigV4 rule for a default
-     * port, and the wrong one fails as a silent rejected upgrade that is
-     * indistinguishable from a bad password. Measured against this endpoint the
-     * bare host works, so that is first; the other is tried rather than leaving
-     * a user to guess which of the two their region wants.
+     * The fallback itself is in {@link openIotConnection}, shared with
+     * discovery. What is particular to the session is the last will and when
+     * the close handler is attached.
      */
     async openConnection(tokens) {
-        let lastError;
-        for (const signHostWithPort of [false, true]) {
-            const connection = this.buildConnection(tokens, signHostWithPort);
-            try {
-                await connection.connect();
-                await this.subscribeAll(connection);
-                this.connection = connection;
-                // Close is only a session event after the connection is the live one.
-                // A refused fallback must not look like an outage mid-establish.
-                connection.onClose((error) => this.handleConnectionClosed(connection, error));
-                if (!this.liveAnnounced || this.liveWasDown) {
-                    this.log.info(`${utils_1.MQTT_CHANNEL} up`);
-                    this.liveAnnounced = true;
-                    this.liveWasDown = false;
-                }
-                else {
-                    this.log.debug(`${utils_1.MQTT_CHANNEL} up`);
-                }
-                return;
-            }
-            catch (error) {
-                lastError = error;
-                connection.close();
-                this.log.debug(`${utils_1.MQTT_CHANNEL} connect failed with host${signHostWithPort ? ':443' : ''} signature: `
-                    + (0, utils_1.describeError)(error));
-            }
+        const connection = await (0, iot_connection_1.openIotConnection)({
+            log: this.log,
+            options: this.connectionOptions(tokens),
+            createConnection: this.options.createConnection,
+            prepare: (candidate) => {
+                candidate.onMessage((message) => this.handleMessage(message.topic, message.payload));
+            },
+            subscribe: (candidate) => this.subscribeAll(candidate),
+        });
+        this.connection = connection;
+        // Close is only a session event after the connection is the live one.
+        // A refused fallback must not look like an outage mid-establish.
+        connection.onClose((error) => this.handleConnectionClosed(connection, error));
+        if (!this.liveAnnounced || this.liveWasDown) {
+            this.log.info(`${utils_1.MQTT_CHANNEL} up`);
+            this.liveAnnounced = true;
+            this.liveWasDown = false;
         }
-        throw lastError instanceof Error ? lastError : new Error('could not open the MQTT connection');
+        else {
+            this.log.debug(`${utils_1.MQTT_CHANNEL} up`);
+        }
     }
-    buildConnection(tokens, signHostWithPort) {
+    connectionOptions(tokens) {
         // One gateway's will, because a will is per connection and there is one
         // connection. On a multi-gateway account the others simply do not get the
         // courtesy notice, which costs nothing: it only tells a gateway whether an
         // app is watching.
         const first = [...this.gateways.values()][0];
-        const options = {
+        return {
             log: this.log,
             credentials: tokens.credentials,
             clientId: this.clientId,
-            signHostWithPort,
             ...(first === undefined ? {} : {
                 will: {
                     topic: first.topics.appConnection,
@@ -472,9 +531,6 @@ class NaviLinkSession {
                 },
             }),
         };
-        const connection = this.options.createConnection?.(options) ?? new mqtt_1.MqttConnection(options);
-        connection.onMessage((message) => this.handleMessage(message.topic, message.payload));
-        return connection;
     }
     async subscribeAll(connection) {
         const topics = [...this.gateways.values()]
@@ -494,6 +550,10 @@ class NaviLinkSession {
             this.options.metrics?.mqttReconnect();
             this.notifyUnreachable(error);
         }
+        this.endSessionWait();
+    }
+    /** Wake {@link runForever} from {@link waitForSessionEnd}, if it is waiting. */
+    endSessionWait() {
         const ended = this.sessionEnded;
         this.sessionEnded = undefined;
         ended?.();
@@ -522,10 +582,6 @@ class NaviLinkSession {
             this.log.debug(`an authentication listener threw: ${(0, utils_1.describeError)(error)}`);
         }
     }
-    /** True when the session has given up for a reason the user must fix. */
-    get hasStoppedPermanently() {
-        return this.fatal !== undefined;
-    }
     // --- Requests ---------------------------------------------------------------
     async requestChannelInfo(gateway) {
         const connection = this.connection;
@@ -544,8 +600,7 @@ class NaviLinkSession {
         if (connection?.isConnected !== true) {
             return;
         }
-        const info = gateway.infoByChannel.get(channelNumber);
-        const unitCount = readUnitCount(info);
+        const unitCount = (0, channel_1.unitCountOf)(gateway.infoByChannel.get(channelNumber)?.raw);
         const frame = (0, protocol_1.channelStatusRequest)({
             context: gateway.context,
             topics: gateway.topics,
@@ -640,11 +695,10 @@ class NaviLinkSession {
      * stops sending rather than hammering a channel that is refusing.
      */
     handleControlFailure(gateway, frame) {
-        const response = frame;
-        const failCode = response.response?.failCode;
+        const failCode = (0, utils_1.asRecord)((0, utils_1.asRecord)(frame)?.response)?.failCode;
         const label = this.nameFor(gateway.listed.macAddress);
         if (failCode === settings_1.CONTROL_INTERVAL_FAIL_CODE) {
-            gateway.controlLockedUntil = this.now() + settings_1.CONTROL_LOCKOUT_MS;
+            this.controlGate.lock(gateway.listed.macAddress);
             this.log.warn(`${label}: rate limited; pause ${Math.round(settings_1.CONTROL_LOCKOUT_MS / 1_000)}s`);
             return;
         }
@@ -664,8 +718,10 @@ class NaviLinkSession {
         this.warnMissingChannels(gateway);
         // Now that the channels and their unit counts are known, ask each for its
         // state. Nothing before this point can be decoded: `channelinfo` carries
-        // the temperature scale.
-        void this.requestAllStatus();
+        // the temperature scale. `requestAllStatus` settles every request itself.
+        this.requestAllStatus().catch((error) => {
+            this.log.debug(`status requests failed: ${(0, utils_1.describeError)(error)}`);
+        });
     }
     handleChannelStatus(gateway, frame) {
         const status = (0, channel_1.parseChannelStatus)(frame);
@@ -675,9 +731,13 @@ class NaviLinkSession {
         const info = gateway.infoByChannel.get(status.channelNumber);
         if (info === undefined) {
             // A status frame before its description. Nothing can be read from it, so
-            // ask for the description rather than guessing at the scale.
+            // ask for the description rather than guessing at the scale. This runs
+            // from a socket event with nobody awaiting it, so a failed publish has
+            // to be caught here: an unhandled rejection ends the Homebridge process.
             this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: status before channelinfo; requesting`);
-            void this.requestChannelInfo(gateway);
+            this.requestChannelInfo(gateway).catch((error) => {
+                this.log.debug(`channelinfo request failed: ${(0, utils_1.describeError)(error)}`);
+            });
             return;
         }
         const observation = (0, channel_1.decodeChannel)({ info, status, now: this.now() });
@@ -719,7 +779,9 @@ class NaviLinkSession {
     // --- Timers -----------------------------------------------------------------
     scheduleStatusPolling() {
         this.statusTimer = setInterval(() => {
-            void this.pollAllStatus();
+            this.pollAllStatus().catch((error) => {
+                this.log.debug(`status poll failed: ${(0, utils_1.describeError)(error)}`);
+            });
         }, this.options.statusIntervalSec * 1_000);
         this.statusTimer.unref?.();
     }
@@ -741,10 +803,11 @@ class NaviLinkSession {
         }
     }
     /**
-     * Push No Response for appliances whose last frame is now too old.
+     * Report appliances whose last frame is now too old.
      *
      * The broker can stay connected while a gateway is dead. `observationFor`
-     * already hides those readings from GET; this makes the tile follow now.
+     * already hides those readings from every read; this tells the platform, so
+     * it can say so in the log and clear anything an accessory holds of its own.
      */
     dropStaleObservations() {
         const stale = [];
@@ -840,8 +903,3 @@ class NaviLinkSession {
     }
 }
 exports.NaviLinkSession = NaviLinkSession;
-/** How many units a channel has, defaulting safely when it has not said. */
-function readUnitCount(info) {
-    const raw = info?.raw.unitCount;
-    return typeof raw === 'number' && raw >= 1 ? Math.trunc(raw) : 1;
-}

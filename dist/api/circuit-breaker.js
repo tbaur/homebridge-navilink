@@ -213,9 +213,5 @@ class CircuitBreaker {
             throw error;
         }
     }
-    /** Create a wrapped version of a function with circuit breaker protection. */
-    wrap(fn, isFailure) {
-        return (...args) => this.execute(() => fn(...args), isFailure);
-    }
 }
 exports.CircuitBreaker = CircuitBreaker;

@@ -23,8 +23,10 @@
  * that takes the secret as an argument and looks for it in the text. Matching
  * on the value means the value has to be passed around to every logging site,
  * which is one refactor away from being logged by the thing meant to hide it.
- * These patterns match the *shape* of a credential instead, so a token the
- * plugin has never been told about is still caught.
+ * Two kinds of pattern are used instead. Known field names (`password`,
+ * `accessToken`, `X-Amz-Signature` and so on) catch a secret wherever its key
+ * survives. Shapes (a JWT, an AWS access key id) catch a token the plugin has
+ * never been told about, in a response nobody anticipated.
  */
 /** Replacement written in place of any matched secret. */
 export declare const REDACTED = "[redacted]";

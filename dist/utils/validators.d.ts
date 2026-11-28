@@ -69,8 +69,6 @@ export declare function forLog(value: unknown): string;
  * a caller keeps the value it already had instead of publishing a blank.
  */
 export declare function forDisplay(value: string): string | undefined;
-/** True when a value is safe to use as a device id and accessory UUID seed. */
-export declare function isValidDeviceId(value: unknown): value is string;
 /** True for something shaped like an email address. */
 export declare function isValidEmail(value: unknown): value is string;
 /** Clamp the status interval into the supported range. */
