@@ -12,6 +12,7 @@
  * trusted.
  */
 
+import { parseDeviceId } from '../../src/api/identity'
 import {
   DEFAULT_STATUS_INTERVAL_SEC,
   MAX_LOG_FIELD_LENGTH,
@@ -24,7 +25,6 @@ import type { NaviLinkDeviceConfig, ResolvedDevice } from '../../src/types'
 import {
   forDisplay,
   forLog,
-  isValidDeviceId,
   isValidEmail,
   resolveAccessories,
   resolveAccessoryPrefix,
@@ -118,7 +118,9 @@ describe('forDisplay', () => {
   })
 })
 
-describe('isValidDeviceId', () => {
+describe('device id validation', () => {
+  const isValidDeviceId = (value: unknown): boolean => parseDeviceId(value) !== undefined
+
   it('accepts the identity the settings page writes', () => {
     expect(isValidDeviceId(DEVICE_ID)).toBe(true)
     expect(isValidDeviceId('a1b2c3d4e5f6:32')).toBe(true)
@@ -626,5 +628,59 @@ describe('resolveAccessories', () => {
       'Zone One Boiler Hot Water',
       'Zone One Garage Hot Water',
     ])
+  })
+})
+
+describe('a name that contains the gateway address', () => {
+  // An earlier settings page filled a blank name with the device id. That name
+  // then went onto every HomeKit tile and into every log line.
+  it('masks the address rather than publishing it', () => {
+    const result = validateConfig({
+      platform: 'NaviLink',
+      email: 'someone@example.com',
+      password: 'hunter2',
+      devices: [device({ name: DEVICE_ID })],
+    })
+
+    expect(result.devices[0]?.name).toBe('gateway \u2026E5F6')
+    // The id keeps the MAC: it is the identity the session addresses. The
+    // name and the warnings are what reach HomeKit and the log.
+    expect(result.warnings.join(' ')).not.toMatch(/a1b2c3d4e5f6/i)
+    expect(result.warnings.some((line) => line.includes('name contains its gateway address'))).toBe(true)
+  })
+
+  it('catches the address however it is spelled', () => {
+    const result = validateConfig({
+      platform: 'NaviLink',
+      email: 'someone@example.com',
+      password: 'hunter2',
+      devices: [device({ name: 'Boiler A1:B2:C3:D4:E5:F6' })],
+    })
+
+    expect(result.devices[0]?.name).toBe('Boiler gateway \u2026E5F6')
+  })
+
+  it('keeps the appliance rather than skipping it, so its tiles stay registered', () => {
+    const result = validateConfig({
+      platform: 'NaviLink',
+      email: 'someone@example.com',
+      password: 'hunter2',
+      devices: [device({ name: DEVICE_ID })],
+    })
+
+    expect(result.errors).toEqual([])
+    expect(result.devices).toHaveLength(1)
+  })
+
+  it('leaves an ordinary name alone, and says nothing', () => {
+    const result = validateConfig({
+      platform: 'NaviLink',
+      email: 'someone@example.com',
+      password: 'hunter2',
+      devices: [device({ name: 'Boiler' })],
+    })
+
+    expect(result.devices[0]?.name).toBe('Boiler')
+    expect(result.warnings.some((line) => line.includes('gateway address'))).toBe(false)
   })
 })

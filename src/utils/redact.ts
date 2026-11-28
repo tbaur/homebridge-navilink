@@ -23,8 +23,10 @@
  * that takes the secret as an argument and looks for it in the text. Matching
  * on the value means the value has to be passed around to every logging site,
  * which is one refactor away from being logged by the thing meant to hide it.
- * These patterns match the *shape* of a credential instead, so a token the
- * plugin has never been told about is still caught.
+ * Two kinds of pattern are used instead. Known field names (`password`,
+ * `accessToken`, `X-Amz-Signature` and so on) catch a secret wherever its key
+ * survives. Shapes (a JWT, an AWS access key id) catch a token the plugin has
+ * never been told about, in a response nobody anticipated.
  */
 
 /** Replacement written in place of any matched secret. */
@@ -68,13 +70,16 @@ const SECRET_JSON_KEYS = [
 
 const PATTERNS: readonly RegExp[] = [
   // `"password":"..."` and friends, with or without spaces around the colon.
-  new RegExp(`("(?:${SECRET_JSON_KEYS.join('|')})"\\s*:\\s*)"[^"]*"`, 'gi'),
+  // The value runs to the first *unescaped* quote: a password containing `\"`
+  // would otherwise end the match early and leave its tail in the text.
+  new RegExp(`("(?:${SECRET_JSON_KEYS.join('|')})"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi'),
   // `X-Amz-Security-Token=...` in a query string, up to the next delimiter.
   new RegExp(`((?:${SECRET_QUERY_KEYS.join('|')})=)[^&\\s"')]+`, 'gi'),
-  // A JWT anywhere at all: three base64url segments joined by dots. The id and
+  // A JWT anywhere at all: base64url segments joined by dots. The id and
   // access tokens are JWTs, and this catches one that reached a string by a
-  // route nothing above anticipated.
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g,
+  // route nothing above anticipated. The third segment is optional so that a
+  // token cut short by a length cap is still caught.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g,
   // An AWS access key id. `ASIA` is the temporary-credential prefix, which is
   // what a sign-in returns; `AKIA` is a long-lived one and should never appear,
   // which is precisely why it is worth catching if it does.

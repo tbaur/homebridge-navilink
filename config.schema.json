@@ -99,9 +99,9 @@
               "type": "string",
               "minLength": 3,
               "maxLength": 20,
-              "pattern": "^[0-9a-fA-F]{12}:([1-9]|[12][0-9]|3[0-2])$",
+              "pattern": "^([0-9a-fA-F]{12}|([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}):([1-9]|[12][0-9]|3[0-2])$",
               "examples": ["a1b2c3d4e5f6:1"],
-              "description": "Stable identity: twelve hex digits and the channel, as the settings page writes it (lowercase, no separators). Changing it detaches the accessories from their HomeKit rooms and automations."
+              "description": "Stable identity: the gateway MAC and the channel. The settings page writes twelve lowercase hex digits with no separators; a MAC written with colons or hyphens is accepted and names the same appliance. Changing it detaches the accessories from their HomeKit rooms and automations."
             },
             "name": {
               "title": "Name",

@@ -24,17 +24,12 @@
  *    with the request.
  * 3. The captured log handed back on failure is the plugin's own redacted
  *    output. It is still filtered again here, because a diagnostic line that
- *    reaches a browser can end up in a screenshot in a public issue.
+ *    reaches a browser can end up in a screenshot in a public issue. The
+ *    second pass uses the plugin's own `redactSecrets`, so there is one list
+ *    of credential patterns to keep current rather than two that drift.
  */
 
 const { HomebridgePluginUiServer, RequestError } = require('@homebridge/plugin-ui-utils')
-
-/** Shapes that must never reach the page, whatever produced them. */
-const CREDENTIAL_SHAPED = [
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.?[A-Za-z0-9_-]*/g,
-  /\b(?:ASIA|AKIA)[0-9A-Z]{16}\b/g,
-  /X-Amz-(?:Security-Token|Signature|Credential)=[^&\s]*/gi,
-]
 
 class NaviLinkUiServer extends HomebridgePluginUiServer {
   constructor() {
@@ -69,11 +64,11 @@ class NaviLinkUiServer extends HomebridgePluginUiServer {
   }
 
   /** A logger that keeps UI-process output out of the Homebridge log. */
-  makeLogger() {
+  makeLogger(api) {
     const messages = []
     const record = (level) => (message) => {
       if (messages.length < 200) {
-        messages.push(`${level} ${scrub(message)}`)
+        messages.push(`${level} ${scrub(api, message)}`)
       }
     }
     return {
@@ -109,7 +104,7 @@ class NaviLinkUiServer extends HomebridgePluginUiServer {
       throw new RequestError('That password is longer than this plugin accepts.')
     }
 
-    const { logger, messages } = this.makeLogger()
+    const { logger, messages } = this.makeLogger(api)
     const discovery = new api.NaviLinkDiscovery({ log: logger })
     try {
       const devices = await discovery.discover(email, password)
@@ -117,7 +112,7 @@ class NaviLinkUiServer extends HomebridgePluginUiServer {
     } catch (error) {
       // The message is the plugin's own, which is written not to quote a
       // credential; it is scrubbed anyway rather than trusted.
-      throw new RequestError(scrub(messageOf(error)), { log: messages })
+      throw new RequestError(scrub(api, messageOf(error)), { log: messages })
     }
   }
 }
@@ -161,12 +156,8 @@ function messageOf(error) {
 }
 
 /** Remove anything credential-shaped from a string bound for the browser. */
-function scrub(value) {
-  let text = typeof value === 'string' ? value : String(value)
-  for (const pattern of CREDENTIAL_SHAPED) {
-    text = text.replace(pattern, '[redacted]')
-  }
-  return text
+function scrub(api, value) {
+  return api.redactSecrets(typeof value === 'string' ? value : String(value))
 }
 
 // Homebridge starts this file as a child process and expects the instance to be

@@ -204,3 +204,24 @@ describe('maskMacsIn', () => {
     expect(result).toEqual({ macAddress: MAC })
   })
 })
+
+describe('redactSecrets edge cases', () => {
+  it('removes a whole password that contains an escaped quote', () => {
+    // The value used to end at the first quote, escaped or not, which left
+    // the rest of the password in the text.
+    const body = JSON.stringify({ userId: 'someone@example.com', password: 'ab"cd-secret-tail' })
+
+    const result = redactSecrets(body)
+
+    expect(result).not.toContain('secret-tail')
+    expect(result).toContain('"password":[redacted]')
+    expect(result).toContain('userId')
+  })
+
+  it('removes a token that a length cap cut down to two segments', () => {
+    const [header, payload] = FAKE_JWT.split('.')
+    const truncated = `${header ?? ''}.${payload ?? ''}`
+
+    expect(redactSecrets(`token ${truncated}`)).toBe(`token ${REDACTED}`)
+  })
+})

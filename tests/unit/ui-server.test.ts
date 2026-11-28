@@ -17,6 +17,7 @@
  * the way Homebridge drives it: start it, then call the handler it registered.
  */
 
+import { redactSecrets } from '../../src/utils/redact'
 import { isValidEmail } from '../../src/utils/validators'
 import {
   FAKE_AKIA_KEY,
@@ -151,6 +152,9 @@ function makeApi(onDiscover?: (log: CaptureLog) => Appliance[] | Promise<Applian
 
   const api = {
     isValidEmail,
+    // The real one, for the same reason as `isValidEmail`: the page must be
+    // filtered by the patterns the plugin actually ships.
+    redactSecrets,
     MAX_PASSWORD_LENGTH: 256,
     NaviLinkDiscovery: class FakeDiscovery {
       private readonly log: CaptureLog

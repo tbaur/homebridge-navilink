@@ -686,7 +686,7 @@ describe('what gets written', () => {
     expect(page.savedDevices()).toHaveLength(0)
   })
 
-  it('falls back to the id when a name is blanked out', async () => {
+  it('falls back to a plain name, never the id, when a name is blanked out', async () => {
     const page = await load({ config: configured })
     const nameInput = page.byId('devices').descendants()
       .find((node) => node.attributes.get('maxlength') === '64')
@@ -696,8 +696,57 @@ describe('what gets written', () => {
     nameInput.value = '   '
     nameInput.fire('input')
     await page.settle()
-    // A nameless accessory is one HomeKit will not show.
-    expect(page.savedDevices()[0]?.name).toBe('a1b2c3d4e5f6:1')
+    // A nameless accessory is one HomeKit will not show. The id is not the
+    // answer: it starts with the gateway MAC, and the name is on every tile
+    // and in every log line.
+    expect(page.savedDevices()[0]?.name).toBe('NaviLink')
+    expect(page.allPushes()).not.toMatch(/"name":"a1b2c3d4e5f6/)
+  })
+
+  it('does not put the id into a card whose saved entry has no name', async () => {
+    const page = await load({
+      config: [{ ...configured[0], devices: [{ id: 'a1b2c3d4e5f6:1', dhw: true }] }],
+    })
+    expect(page.savedDevices()[0]?.name).toBe('NaviLink')
+  })
+
+  it('takes the channel from the id when the entry has none', async () => {
+    // The plugin uses the id's channel. Writing 1 here would put a mismatch
+    // warning in the log on every start.
+    const page = await load({
+      config: [{ ...configured[0], devices: [{ id: 'a1b2c3d4e5f6:2', name: 'Boiler', dhw: true }] }],
+    })
+    expect(page.savedDevices()[0]?.channel).toBe(2)
+  })
+
+  it('pushes the latest form once an outstanding push settles', async () => {
+    let release: (() => void) | undefined
+    const blocks: unknown[] = []
+    const updatePluginConfig = jest.fn((pushed: unknown) => {
+      blocks.push(JSON.parse(JSON.stringify(pushed)))
+      // The first push (on load) settles at once; later ones wait.
+      if (blocks.length === 1) {
+        return Promise.resolve()
+      }
+      return new Promise<void>((resolve) => {
+        release = resolve
+      })
+    })
+    const page = await load({ config: configured, updatePluginConfig })
+    const prefix = page.byId('accessory-prefix')
+    for (const value of ['Z', 'Zo', 'Zone']) {
+      prefix.value = value
+      prefix.fire('input')
+    }
+    // One push in flight; the two keystrokes behind it are folded together.
+    expect(updatePluginConfig).toHaveBeenCalledTimes(2)
+    release?.()
+    await page.settle()
+    expect(updatePluginConfig).toHaveBeenCalledTimes(3)
+    const last = blocks.at(-1) as { options?: { accessoryPrefix?: string } }[]
+    expect(last[0]?.options?.accessoryPrefix).toBe('Zone')
+    release?.()
+    await page.settle()
   })
 
   it('says so when the configuration cannot be updated', async () => {

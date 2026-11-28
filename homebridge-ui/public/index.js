@@ -32,6 +32,15 @@
   /** Default status interval, matching DEFAULT_STATUS_INTERVAL_SEC in settings.ts. */
   const DEFAULT_INTERVAL_SEC = 120
 
+  /**
+   * The name written when a card's name is left blank.
+   *
+   * Never the id: the id starts with the gateway MAC, and the name is what
+   * HomeKit shows on every tile and what the plugin writes into its log.
+   * Matches the fallback the plugin uses for an unnamed appliance.
+   */
+  const DEFAULT_NAME = 'NaviLink'
+
   /** Every appliance known to the page, keyed by its stable identity. */
   const devices = new Map()
 
@@ -64,6 +73,26 @@
 
   const byId = (id) => document.getElementById(id)
   const devicesEl = byId('devices')
+
+  /** True while `updatePluginConfig` is outstanding. */
+  let pushing = false
+
+  /** True when the form changed while a push was outstanding. */
+  let pushAgain = false
+
+  /**
+   * The channel inside an id such as `a1b2c3d4e5f6:2`.
+   *
+   * The plugin takes the channel from the id and ignores a `channel` field
+   * that disagrees, so the page does the same. Otherwise a hand-written entry
+   * with no `channel` would be saved as channel 1 and warned about on every
+   * start.
+   */
+  function channelFromId(id) {
+    const match = /:(\d+)$/.exec(id)
+    const channel = match ? Number(match[1]) : Number.NaN
+    return Number.isInteger(channel) && channel >= 1 ? channel : undefined
+  }
 
   /** Build an element. Text is always set as text, never parsed as HTML. */
   function el(tag, attributes = {}, text) {
@@ -135,8 +164,8 @@
       }
       devices.set(device.id, {
         id: device.id,
-        name: device.name || device.id,
-        channel: Number(device.channel) || 1,
+        name: typeof device.name === 'string' ? device.name : '',
+        channel: channelFromId(device.id) ?? (Number(device.channel) || 1),
         family: '',
         model: '',
         firmware: '',
@@ -226,7 +255,7 @@
       }
       const entry = Object.assign({}, device.saved, {
         id: device.id,
-        name: device.name.trim() || device.id,
+        name: device.name.trim() || DEFAULT_NAME,
         channel: device.channel,
       })
       for (const accessory of ACCESSORIES) {
@@ -326,14 +355,32 @@
    * The purple footer Save writes that copy to disk. This page does not save
    * on its own: a second Save is easy to miss, and `savePluginConfig` is the
    * same action as that footer button.
+   *
+   * One push at a time. Typing calls this on every keystroke, and a slow
+   * Homebridge would otherwise have a queue of them in flight. A change made
+   * while one is outstanding is pushed as soon as it settles, so the latest
+   * form is never left unpushed. The push is not delayed: a debounce would
+   * lose the last keystroke to a Save pressed inside its window.
    */
   async function pushConfig() {
-    platformConfig.devices = toDevices()
-    applyPlatformOptions()
+    if (pushing) {
+      pushAgain = true
+      return
+    }
+    pushing = true
     try {
-      await homebridge.updatePluginConfig([platformConfig])
-    } catch (error) {
-      homebridge.toast.error(describeError(error), 'Could not update the configuration')
+      do {
+        pushAgain = false
+        platformConfig.devices = toDevices()
+        applyPlatformOptions()
+        try {
+          await homebridge.updatePluginConfig([platformConfig])
+        } catch (error) {
+          homebridge.toast.error(describeError(error), 'Could not update the configuration')
+        }
+      } while (pushAgain)
+    } finally {
+      pushing = false
     }
   }
 
