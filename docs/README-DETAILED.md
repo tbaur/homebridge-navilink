@@ -122,15 +122,17 @@ An appliance with no probe reports `0`. The plugin treats that as absent, not as
 
 **Credentials are renewed on a clock.** The AWS credentials behind the MQTT connection are temporary and there is no working refresh endpoint, so the plugin signs in again from the top a few minutes before they expire. That close is expected: the tiles stay current and the log stays at debug. A brief reconnect at a time we choose is better than an expiry we do not control at three in the morning.
 
-**A connected socket is not a live appliance.** The broker will hold a connection open for a gateway that has gone offline. Observations carry the time they were taken. One older than several poll intervals stops being reported as current: the tiles go to No Response instead of showing yesterday's setpoint.
+**A connected socket is not a live appliance.** The broker will hold a connection open for a gateway that has gone offline. Observations carry the time they were taken. One older than three poll intervals stops being reported as current: the tiles go to No Response instead of showing yesterday's setpoint, and the log says `Boiler: not reporting; No Response until it does` once, then `Boiler: reporting again` when it is back.
 
-**State is No Response** until the appliance has actually been read, and not a value it cannot confirm.
+**State is No Response** until the appliance has actually been read, and not a value it cannot confirm. That includes a setpoint you just dragged to: it is shown while the write is settling, and not once the appliance is out of reach. HomeKit has no event for No Response, so a controller sees it on its next read.
 
 **Never loses your rooms.** A broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`).
 
-**Control is rate-limited, and the cloud's own limit is honoured.** Commands to one gateway are spaced out. When the cloud refuses one for arriving too soon, the log is `rate limited` and the plugin pauses for 30 seconds. It does not keep sending to a channel that is already refusing.
+**Control is rate-limited, and the cloud's own limit is honoured.** Commands to one gateway leave at least a second apart. Commands that arrive together, from a scene that touches several tiles, are queued in order, not sent together. When the cloud refuses one for arriving too soon, the log is `rate limited` and the plugin pauses for 30 seconds. It does not keep sending to a channel that is already refusing, and a credential refresh in the middle of that pause does not cut it short.
 
-**Backoff has jitter.** Reconnects use exponential backoff with full jitter to a capped ceiling, so a regional outage does not produce a synchronised stampede when it ends. A real drop logs the close, then `reconnect in Ns`, then `Publish-subscribe (mqtt) recovered` when the session is up again.
+**Backoff has jitter.** Reconnects use exponential backoff with full jitter above a one-second floor, to a five-minute ceiling, so a regional outage does not produce a synchronised stampede when it ends. A session has to stay up for a minute before a drop starts the backoff from the beginning again. A broker that accepts the connection and then drops it at once therefore gets longer and longer gaps, not a sign-in every second or two. A real drop logs the close, then `reconnect in Ns`, then `Publish-subscribe (mqtt) recovered` when the session is up again.
+
+**A configured gateway the account does not list is a configuration problem.** The log says `session failed: the account has no gateway matching any configured device; check each appliance id in the settings` once. The plugin keeps retrying, in case the cloud briefly returned a short list, but backs off to half an hour rather than five minutes.
 
 **REST outages fail fast.** After five connection or protocol failures in a minute, the REST circuit breaker opens (`Circuit breaker CLOSED -> OPEN` at warn). Sign-in is not sent again until a cooldown, then a single probe: `HALF_OPEN` and `CLOSED` at info if the cloud answers. A rejected password does not trip it, and a firmware read does not either. MQTT stays on the session reconnect loop.
 
@@ -221,30 +223,30 @@ Serial numbers shown in the Home app are opaque generated values, not the gatewa
 
 ## Reading the log
 
-Startup, in order:
+Startup, in order. The first lines come before sign-in; the rest arrive as the cloud answers:
 
 ```
 adding Boiler Hot Water
 adding Boiler Heating
+1 appliance(s), 2 accessory(ies)
 Boiler firmware 4352
 Publish-subscribe (mqtt) up
 Boiler channel 1 family=NCB
-1 appliance(s), 8 accessory(ies)
 ```
 
 `family=` is once, when the gateway first describes the channel. A later channelinfo (poll, reconnect, credential refresh) stays at debug.
 
 `adding` and `removing` name each accessory, the same way the other plugins in this family do. A rename is a line of its own (`Boiler Hot Water is now named Downstairs Hot Water`). That keeps the tile in its room; a remove-and-add would not.
 
-The account address is debug only, and masked. Appliance lines use the name you configured. A gateway with no name is logged as `gateway …E5F6` (last four of the MAC), only as a fallback.
+The account address is debug only, and masked. Appliance lines use the name you configured. A gateway with no name is logged as `gateway …E5F6` (last four of the MAC), only as a fallback. A configured name that contains the gateway's own address is masked the same way, with one warning at startup.
 
 A HomeKit write that was accepted:
 
 ```
-Boiler Hot Water: SET 120 °F
+Boiler Hot Water: SET 120°F
 ```
 
-(The number and unit are whatever the appliance speaks. A Celsius unit would log `SET 49.0 °C`.)
+(The number and unit are whatever the appliance speaks. A Celsius unit would log `SET 49°C`.)
 
 A write that was declined by a rule rather than by the appliance:
 
@@ -262,6 +264,13 @@ Publish-subscribe (mqtt) recovered
 ```
 
 A continuing outage repeats at most hourly, at debug in between.
+
+One appliance going quiet while the connection stays up, and coming back:
+
+```
+Boiler: not reporting; No Response until it does
+Boiler: reporting again
+```
 
 A REST cloud outage, as opposed to a broker drop:
 
@@ -340,7 +349,7 @@ Each condition below then opens a PagerDuty alert while it is present, and resol
 | `fault.<name>` | critical | That appliance's latest status frame has a non-zero error code. `<name>` is the appliance's name from the configuration, in lowercase. A space, or any other character the signal store does not allow, becomes a hyphen. One signal per configured appliance, whether or not the HomeKit fault tile is on. The error code stays in the Homebridge log |
 | `auth-failed` | error | NaviLink rejected the email or password and sign-in has stopped. A network failure, an open circuit breaker, or a rejected session token does not turn this on |
 
-A fault is written when the first status frame for that appliance arrives, and again when the code changes. It is not written clear before that frame, so a restart during a lockout does not resolve the page and open it again. Shutdown does not clear a signal. Turning the setting off does: the next start writes every active signal clear, so a page does not stay open after you stop sending them. An appliance removed from the configuration is cleared on the next start with the setting on. A configuration that fails validation does not change the store.
+A fault is written when the first status frame for that appliance arrives, and again when it opens or clears. A change from one error code to another is not a new page; the code is in the Homebridge log. It is not written clear before that frame, so a restart during a lockout does not resolve the page and open it again. Shutdown does not clear a signal. Turning the setting off does: the next start writes every active signal clear, so a page does not stay open after you stop sending them. An appliance removed from the configuration is cleared on the next start with the setting on. A configuration that fails validation does not change the store.
 
 The signal follows the name in the configuration. `NCB-240E` is `fault.ncb-240e`. Renaming the appliance clears the old signal on the next start and opens a new one. homebridge-pagerduty stores your message and severity under the signal name, so the new name starts from the defaults. Two appliances whose names reduce to the same signal get the channel appended, as in `fault.boiler.1`.
 
@@ -385,12 +394,18 @@ Should not happen; identity is stable by design. If `id` was edited by hand, tha
 **13. `Circuit breaker CLOSED -> OPEN`**
 NaviLink REST is being treated as down. Sign-in is paused until the cooldown; tiles stay No Response. When the cloud answers again the log is `HALF_OPEN` then `CLOSED`. A firmware line that never arrives is not this: firmware is optional and does not trip the breaker.
 
-**14. It all stops when the internet does.**
+**14. `Boiler: not reporting`**
+The connection to NaviLink is up, but this appliance has stopped answering. Check the gateway in the NaviLink app. The tiles come back on their own with `reporting again`.
+
+**15. `the account has no gateway matching any configured device`**
+Every configured `id` names a gateway that the account does not list. Sign in on the settings page to rewrite the ids, or check that the appliance is still on this NaviLink account.
+
+**16. It all stops when the internet does.**
 There is no local interface on a NaviLink gateway. Nothing can be done about this from here.
 
 ## Security
 
-The plugin needs your NaviLink password and stores it in the Homebridge configuration file, as every Homebridge credential is stored. It is never written to the log, never placed in an accessory's cache, and redacted by shape from anything the plugin prints. An unfamiliar response that carries an unexpected token is still redacted.
+The plugin needs your NaviLink password and stores it in the Homebridge configuration file, as every Homebridge credential is stored. It is never written to the log, never placed in an accessory's cache, and redacted from anything the plugin prints, by field name and by shape. An unfamiliar response that carries an unexpected token is still redacted.
 
 See [SECURITY.md](../SECURITY.md) for the detail, including what a raw capture contains and why the fixtures here are pseudonymised.
 
@@ -398,7 +413,7 @@ See [SECURITY.md](../SECURITY.md) for the detail, including what a raw capture c
 
 - **Strict TypeScript,** with `noUncheckedIndexedAccess` and type-aware lint; warnings are failures
 - **Tested:** a behavioural Jest suite against fixtures recorded from real hardware, gated at 80% of statements, with a guard that fails the build if a MAC address, email or token that is not the documented example appears in `tests/fixtures/`
-- A CI step that rejects credential-shaped strings in the published docs, fixtures, schema and issue templates. Unit tests that hold fake JWTs are outside that scan on purpose
+- A CI step that rejects credential-shaped strings in the docs, source, tests, fixtures, schema, settings UI, scripts, `dist/` and workflow files. Tests that need a credential's shape assemble it at runtime (`tests/helpers/secrets.ts`), so no committed file holds one
 - `npm audit` on the runtime tree on every PR; OSV-Scanner on the full tree, on every PR, on every push to `main`, and weekly
 - **No analytics:** nothing is sent anywhere except Navien's own service
 - **One runtime dependency:** Homebridge's own UI helper. The MQTT client is a small in-repo codec, not a `mqtt.js` dependency tree

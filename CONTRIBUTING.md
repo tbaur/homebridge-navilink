@@ -53,7 +53,7 @@ The suite never touches the network. It also refuses to run if `NAVILINK_EMAIL` 
 
 1. Create a feature branch:
    ```bash
-   git checkout -b feature/your-feature-name
+   git checkout -b feat/your-feature-name
    ```
 2. Make your changes
 3. Add/update tests

@@ -24,11 +24,11 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ **A rejected password is never retried.** The session stops and logs `NaviLink rejected the email address or password; sign-in stopped`
 - ✅ **PagerDuty signals** (`options.pagerdutySignals`, off by default): `fault.<name>` when an appliance reports an error code, using that appliance's name from config, and `auth-failed` when NaviLink rejects the account and sign-in stops
 - ✅ **Credentials are renewed on a clock,** a few minutes before they expire. A planned refresh is not logged as an outage; tiles stay current
-- ✅ **A connected socket is not a live appliance.** Readings carry the time they were taken, and a stale one becomes No Response
+- ✅ **A connected socket is not a live appliance.** Readings carry the time they were taken, and a stale one becomes No Response, with one `not reporting` line and a matching `reporting again`
 - ✅ **State:** No Response until the appliance has actually been read, and not a value it cannot confirm
 - ✅ **Never loses your rooms:** a broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`)
-- ✅ Control rate-limited per gateway. When the cloud answers `failCode 2`, the log is `rate limited` and the plugin pauses
-- ✅ Exponential backoff with jitter on reconnect, to a capped ceiling. A real drop says so once, then `reconnect in Ns`
+- ✅ Control rate-limited per gateway: commands that arrive together are queued a second apart, not sent together. When the cloud answers `failCode 2`, the log is `rate limited` and the plugin pauses, across a credential refresh too
+- ✅ Exponential backoff with jitter on reconnect, above a floor and to a capped ceiling. A session that drops straight after connecting keeps backing off instead of signing in again every second or two. A real drop says so once, then `reconnect in Ns`
 - ✅ REST circuit breaker for sustained cloud outages: fail-fast while open; a single half-open probe after cooldown. Transitions log as `Circuit breaker CLOSED -> OPEN` (warn) and `HALF_OPEN` / `CLOSED` (info). Firmware reads do not trip it.
 - ✅ Accessory identity is `{gateway MAC}:{channel}:{kind}`, never the address or the name, so nothing about your network or your naming can orphan a tile
 - ✅ Cached accessories adopted by identity, never replaced, so rooms, scenes and automations survive
@@ -38,8 +38,8 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ Power-off guard, on by default, because a combi's power state governs central heating as well as hot water (`power-off disabled (allowPowerOff is off)`)
 - ✅ Accessory name prefix (`options.accessoryPrefix`): one editable stem for every HomeKit tile, without changing accessory identity
 - ✅ Opt-in diagnostics (`options.diagnosticsInterval`, default 0 / off): a periodic heartbeat (`Health: healthy | devices n/n | mqtt live | api p50/p95 (req, err)`), with `breaker OPEN` / `breaker HALF_OPEN` only when the REST circuit is not closed, and optional structured JSON (`options.structuredLogs`)
-- ✅ Secrets redacted from every log line by shape, not by field name, so an unfamiliar response cannot leak a token
-- ✅ HomeKit serial numbers are opaque generated values, never the gateway MAC
+- ✅ Secrets redacted from every log line by field name and by shape, so an unfamiliar response cannot leak a token
+- ✅ HomeKit serial numbers are opaque generated values, never the gateway MAC. A configured name that contains the MAC is masked before it reaches a tile or the log
 - ✅ Bounded I/O: separate connect and total timeouts, a capped response size, and a capped MQTT packet size
 
 ### Quality

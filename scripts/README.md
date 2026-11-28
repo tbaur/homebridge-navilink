@@ -4,7 +4,7 @@ Tools for the things CI cannot do: talk to a real NaviLink account and real hard
 
 Everything here loads the compiled plugin from `dist/`, so a result says something about the code that actually ships. It is not a reimplementation of the protocol. Run `npm run build` first.
 
-No script has a built-in account. Credentials come from `NAVILINK_EMAIL` and `NAVILINK_PASSWORD`, or from a prompt that does not echo. **Neither script takes a password as a command-line argument**, because that puts it in your shell history and, on most systems, in the process list for any other user on the machine.
+No script has a built-in account. Credentials come from `NAVILINK_EMAIL` and `NAVILINK_PASSWORD`, or from a prompt that does not echo. **No script takes a password as a command-line argument**, because that puts it in your shell history and, on most systems, in the process list for any other user on the machine.
 
 | Script | Writes to the appliance? | What it is for |
 | --- | --- | --- |

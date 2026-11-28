@@ -28,7 +28,7 @@ Lower-case, and the bare token. Adding the `Bearer` prefix that every other API 
 
 A rejected password is **not** a 401. It is a 200 with the failure in the body. Code that branches on the status code treats a wrong password as a transient fault and retries it. That is how an account gets locked out. This plugin decides on whether a token came back, never on the status.
 
-`src/api/rest.ts` maps `USER_NOT_FOUND` and `INVALID_USER_PASSWORD` to a fatal error that stops the session for good. Anything else stays retryable, because guessing that an unfamiliar error is a bad credential would stop the plugin recovering from something temporary.
+`src/api/rest.ts` treats a `msg` containing `USER_NOT_FOUND`, `INVALID_USER` or `PASSWORD` as a rejected account: a fatal error that stops the session for good. Matching on those words, not on whole codes, also catches variants such as `INVALID_USER_PASSWORD`. Anything else stays retryable, because guessing that an unfamiliar error is a bad credential would stop the plugin recovering from something temporary.
 
 Retryable is not the same as hammering. Sign-in and the device list sit behind a circuit breaker: five connection or protocol failures in a minute open it (`Circuit breaker CLOSED -> OPEN`), later calls fail fast until a cooldown, then a single probe. A rejected password does not trip it. Firmware (`device/info`) is not behind it either: that read is optional, the session swallows failures, and a flaky info endpoint must not open the breaker after MQTT is already live.
 
@@ -54,21 +54,34 @@ Two prefixes, and which one a message uses is not arbitrary.
 
 | Prefix | Shape | Carries |
 | --- | --- | --- |
-| Gateway | `cmd/{deviceType}/navilink-{mac}/...` | Everything sent *to* an appliance |
-| Session | `cmd/{deviceType}/{homeSeq}/{userSeq}/{clientId}/res/...` | Answers back to this client |
+| Gateway | `cmd/{deviceType}/navilink-{mac}/...` | Every request *to* an appliance, and, below `res/`, its answers |
+| Session | `cmd/{deviceType}/{homeSeq}/{userSeq}/{clientId}/res/...` | The response topic a request nominates, private to one client |
 
 ```
 cmd/1/navilink-a1b2c3d4e5f6/status/start            channel info request
 cmd/1/navilink-a1b2c3d4e5f6/status/channelstatus    status request
 cmd/1/navilink-a1b2c3d4e5f6/control                 every control command
-cmd/1/200000/100000/{clientId}/res/channelinfo      channel descriptions
-cmd/1/200000/100000/{clientId}/res/channelstatus    state
-cmd/1/200000/100000/{clientId}/res/controlfail      a refused command
+cmd/1/navilink-a1b2c3d4e5f6/res/channelinfo         channel descriptions (where answers arrive)
+cmd/1/navilink-a1b2c3d4e5f6/res/channelstatus       state (where answers arrive)
+cmd/1/navilink-a1b2c3d4e5f6/res/controlfail         a refused command
+cmd/1/navilink-a1b2c3d4e5f6/connection              a gateway connection event
+cmd/1/200000/100000/{clientId}/res/channelinfo      nominated response topic
+cmd/1/200000/100000/{clientId}/res/channelstatus    nominated response topic
+cmd/1/200000/100000/{clientId}/res/controlfail      nominated response topic
+evt/1/navilink-a1b2c3d4e5f6/app-connection          this client's last will
 ```
 
-### Answers arrive for requests you did not make
+The plugin subscribes to all seven `res/` and `connection` topics, and classifies a frame by its last path segment, not by an exact topic.
 
-The gateway publishes to the response topic of whichever client asked. But the plugin also subscribes to the gateway prefix, which is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for.
+### Answers arrive on the gateway prefix, for requests you did not make
+
+Every request nominates a session-prefix response topic. Measured against an NCB-240E, the answers arrived on the **gateway** prefix instead. A client that subscribed only to its nominated topic would connect, subscribe, and then wait forever.
+
+The gateway prefix carries no client identity, so every client watching an appliance sees every answer, including answers to the NaviLink app's requests. That is how a setpoint changed **in the NaviLink app or at the wall controller** reaches HomeKit in about a second without being polled for. On an account with one gateway, a session-prefix frame is attributed to that gateway. With several, it is dropped, because the gateway prefix carries the same answer with the MAC in it.
+
+### The last will says the app went away
+
+The plugin registers `evt/{deviceType}/navilink-{mac}/app-connection` as its MQTT last will, with `connection.status: 0`. The broker publishes it only if the plugin disappears without a DISCONNECT, which is what the gateway uses to decide whether anyone is watching. One connection has one will, so on a multi-gateway account only the first gateway gets it.
 
 This is why the plugin feels live, not laggy. It is worth not breaking.
 
@@ -82,7 +95,7 @@ This is why the plugin feels live, not laggy. It is worth not breaking.
   "requestTopic": "cmd/1/navilink-a1b2c3d4e5f6/control",
   "responseTopic": "cmd/1/200000/100000/{clientId}/res/channelstatus",
   "request": {
-    "additionalValue": "5089",
+    "additionalValue": "SERIAL-0001",
     "command": 33554435,
     "deviceType": 1,
     "macAddress": "a1b2c3d4e5f6",
@@ -97,7 +110,7 @@ The cloud echoes it back **truncated from milliseconds to seconds**. A client th
 
 ### `additionalValue` is a string, and it matters
 
-Observed as `"5089"` on one gateway and empty on another. It is echoed in every request as the string the gateway sent.
+Observed as a short numeric string on one gateway and as an empty string on another (the example above uses a placeholder). It is echoed in every request as the string the gateway sent.
 
 ## Reading state
 

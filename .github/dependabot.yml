@@ -23,11 +23,12 @@ updates:
       # ts-jest still import. Language-identical to 6; stay until 7.1.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-      # @types/node must track engines.node (^22 || ^24 || ^26), or the compiler
-      # accepts an API that does not exist on the oldest runtime a user may be
-      # on. That matters more here than in a LAN plugin: the MQTT transport runs
-      # on the runtime's own WebSocket, which is a moving target across those
-      # three majors. Raise both together, deliberately.
+      # @types/node tracks the top of engines.node (^22 || ^24 || ^26), so the
+      # types know every API the newest supported runtime has. The Node 22 CI
+      # job is what catches an API the oldest runtime lacks. The range and the
+      # types move together, deliberately, which is why a major is not raised
+      # here. That matters more than in a LAN plugin: the MQTT transport runs
+      # on the runtime's own WebSocket, which differs across those majors.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
