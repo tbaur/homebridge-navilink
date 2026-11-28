@@ -14,7 +14,7 @@
 import { Command } from '../../src/api/protocol'
 import { buildTopics } from '../../src/api/topics'
 import { NaviLinkSession, type ControlSpec } from '../../src/session'
-import { CONTROL_LOCKOUT_MS } from '../../src/settings'
+import { CONTROL_LOCKOUT_MS, MAX_UNITS } from '../../src/settings'
 import type { ChannelObservation, RefreshReason, ResolvedDevice, SessionMetrics } from '../../src/types'
 import { AuthenticationError, CircuitBreakerError, ControlRejectedError } from '../../src/utils'
 import {
@@ -61,6 +61,8 @@ function build(overrides: {
   devices?: readonly ResolvedDevice[]
   statusIntervalSec?: number
   metrics?: SessionMetrics
+  /** Called with each connection as it is created, before it connects. */
+  onConnection?: (connection: FakeConnection) => void
 } = {}): Built {
   const log = fakeLogger()
   const rest = overrides.rest ?? fakeRest()
@@ -76,6 +78,7 @@ function build(overrides: {
     rest: rest.rest,
     createConnection: (options) => {
       connection = new FakeConnection(options)
+      overrides.onConnection?.(connection)
       return connection.asConnection()
     },
     now: () => now,
@@ -244,7 +247,7 @@ describe('a rejected credential', () => {
     built.session.start()
     await drain()
 
-    expect(built.session.hasStoppedPermanently).toBe(true)
+    expect(built.session.health().mqttState).toBe('auth-failed')
     expect(built.authentication).toEqual(['rejected'])
     expect(rest.calls.signIn).toHaveLength(1)
   })
@@ -268,7 +271,7 @@ describe('a rejected credential', () => {
     const built = build({ rest })
     built.session.start()
     await drain()
-    expect(built.session.hasStoppedPermanently).toBe(false)
+    expect(built.session.health().mqttState).not.toBe('auth-failed')
     expect(built.authentication).not.toContain('rejected')
     expect(built.unreachable).toHaveLength(1)
     await built.session.stop()
@@ -686,9 +689,11 @@ describe('an unexpected drop', () => {
     await drain()
 
     expect(built.unreachable).toHaveLength(1)
-    expect(built.log.calls.some((line) => line === 'info reconnect in 1s')).toBe(true)
+    // Full jitter above a one-second floor: with the random draw pinned at
+    // 0.5, the first retry waits 1.5s, which the log rounds to 2s.
+    expect(built.log.calls.some((line) => line === 'info reconnect in 2s')).toBe(true)
 
-    jest.advanceTimersByTime(1_000)
+    jest.advanceTimersByTime(1_500)
     await drain()
 
     expect(built.log.calls.some((line) => line === 'info Publish-subscribe (mqtt) up')).toBe(true)
@@ -717,5 +722,269 @@ describe('an unexpected drop', () => {
     const stopping = built.session.stop()
     jest.advanceTimersByTime(100)
     await stopping
+  })
+})
+
+describe('reconnect backoff', () => {
+  /** Drop the live connection and return the reconnect line it produced. */
+  async function dropAndRead(built: Built): Promise<string | undefined> {
+    built.log.calls.length = 0
+    built.connection.drop()
+    await drain()
+    const line = built.log.calls.find((entry) => entry.startsWith('info reconnect in'))
+    jest.advanceTimersByTime(600_000)
+    await drain()
+    return line
+  }
+
+  it('keeps backing off when the broker drops every session straight after accepting it', async () => {
+    // The clock does not move, so every session ends the instant it began.
+    // Resetting the backoff on each connect made this a full sign-in every
+    // second or two, forever, and every one of those sign-ins succeeded.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = build()
+    built.session.start()
+    await drain()
+
+    const lines: (string | undefined)[] = []
+    for (let index = 0; index < 4; index += 1) {
+      lines.push(await dropAndRead(built))
+    }
+
+    expect(lines).toEqual([
+      'info reconnect in 2s',
+      'info reconnect in 3s',
+      'info reconnect in 5s',
+      'info reconnect in 9s',
+    ])
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+
+  it('starts from the shortest delay again once a session has stayed up', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = build()
+    built.session.start()
+    await drain()
+
+    built.setNow(NOW + 120_000)
+    const first = await dropAndRead(built)
+    built.setNow(NOW + 240_000)
+    const second = await dropAndRead(built)
+
+    expect([first, second]).toEqual(['info reconnect in 2s', 'info reconnect in 2s'])
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+})
+
+describe('a status frame that arrives before its description', () => {
+  it('catches a failed request for the description instead of leaving it unhandled', async () => {
+    // This runs from a socket event with nothing awaiting it. An unhandled
+    // rejection here ends the Homebridge process; Jest fails the test on one.
+    const built = await started()
+    built.connection.failPublish = new Error('broker went away')
+    built.connection.deliverChannelStatus()
+    await drain()
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(built.log.calls).toContain('debug channelinfo request failed: broker went away')
+    built.connection.failPublish = undefined
+    await built.session.stop()
+  })
+})
+
+describe('control commands that arrive together', () => {
+  const spec: ControlSpec = {
+    command: Command.POWER,
+    what: 'a power change',
+    build: (input) => ({ topic: input.topics.control, payload: '{}' }),
+  }
+
+  async function ready(): Promise<Built> {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = build()
+    built.session.start()
+    await drain()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+    return built
+  }
+
+  it('sends them a second apart, not two in the same instant', async () => {
+    const built = await ready()
+    const sends = [1, 2, 3].map(() => built.session.publishControl(DEVICE_ID, spec))
+    await drain()
+    expect(built.connection.controlFrames).toHaveLength(1)
+
+    jest.advanceTimersByTime(1_000)
+    await drain()
+    expect(built.connection.controlFrames).toHaveLength(2)
+
+    jest.advanceTimersByTime(1_000)
+    await drain()
+    expect(built.connection.controlFrames).toHaveLength(3)
+
+    await Promise.all(sends)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+
+  it('remembers a lockout across a credential refresh', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const rest = fakeRest({ tokens: tokens({ expiresAt: NOW + 3_600_000 }) })
+    const built = build({ rest })
+    built.session.start()
+    await drain()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+
+    built.connection.deliverControlFailure(2)
+    jest.advanceTimersByTime(3_600_000)
+    await drain()
+    expect(rest.calls.signIn.length).toBeGreaterThan(1)
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+
+    await expect(built.session.publishControl(DEVICE_ID, spec)).rejects.toThrow(/rate limited/)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+})
+
+describe('a sign-in that fails after the socket opened', () => {
+  it('closes that socket rather than leaving it running through the backoff', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = build({
+      onConnection: (connection) => {
+        connection.failPublish = new Error('the channelinfo request timed out')
+      },
+    })
+    built.session.start()
+    await drain()
+
+    expect(built.log.calls.some((line) => line.startsWith('warn session failed'))).toBe(true)
+    expect(built.connection.closeCalls).toBe(1)
+    expect(built.connection.isConnected).toBe(false)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+})
+
+describe('stopping', () => {
+  it('wakes the loop that is waiting on the session, so it can end', async () => {
+    const built = await started()
+    await built.session.stop()
+    // White-box on purpose: the loop's wait is the one thing stop has to
+    // release, and nothing outside the session can see it.
+    expect((built.session as unknown as { sessionEnded?: unknown }).sessionEnded).toBeUndefined()
+  })
+})
+
+describe('a configuration that names no gateway on the account', () => {
+  const elsewhere = (): FakeRest => fakeRest({ devices: [listedDevice({ macAddress: 'f6e5d4c3b2a1' })] })
+
+  it('says so once, not on every retry, and keeps trying', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const rest = elsewhere()
+    const built = build({ rest })
+    built.session.start()
+    await drain()
+    for (let index = 0; index < 3; index += 1) {
+      jest.advanceTimersByTime(3_600_000)
+      await drain()
+    }
+
+    const warned = built.log.calls.filter((line) => (
+      line.startsWith('warn ') && line.includes('no gateway matching')
+    ))
+    expect(warned).toHaveLength(1)
+    expect(built.log.calls.filter((line) => line === 'warn Boiler: not on this account'))
+      .toHaveLength(1)
+    expect(rest.calls.signIn.length).toBeGreaterThan(3)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+
+  it('backs off further than it would for an outage', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = build({ rest: elsewhere() })
+    built.session.start()
+    await drain()
+    for (let index = 0; index < 12; index += 1) {
+      jest.advanceTimersByTime(3_600_000)
+      await drain()
+    }
+
+    const seconds = built.log.calls
+      .filter((line) => line.startsWith('info reconnect in'))
+      .map((line) => Number(/(\d+)s$/.exec(line)?.[1]))
+    expect(Math.max(...seconds)).toBeGreaterThan(300)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+})
+
+describe('a gateway the cloud lists as offline', () => {
+  it('warns once while it stays offline across credential refreshes', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const rest = fakeRest({
+      devices: [listedDevice({ connected: 1 })],
+      tokens: tokens({ expiresAt: NOW + 3_600_000 }),
+    })
+    const built = build({ rest })
+    built.session.start()
+    await drain()
+    for (let index = 0; index < 2; index += 1) {
+      jest.advanceTimersByTime(3_600_000)
+      await drain()
+    }
+
+    expect(rest.calls.signIn.length).toBeGreaterThan(2)
+    expect(built.log.calls.filter((line) => line.startsWith('warn ') && line.includes('cloud reports offline')))
+      .toHaveLength(1)
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  })
+})
+
+describe('frames that are not the expected shape', () => {
+  it('reads a refusal frame that is not an object without throwing', async () => {
+    const built = await started()
+    expect(() => built.connection.deliver(`cmd/1/navilink-${MAC}/res/controlfail`, null)).not.toThrow()
+    expect(built.log.calls).toContain('warn Boiler: control refused')
+    await built.session.stop()
+  })
+
+  it('never asks for more units than the cap, whatever the description claims', async () => {
+    const built = await started()
+    built.connection.deliver(`cmd/1/navilink-${MAC}/res/channelinfo`, {
+      response: {
+        channelInfo: {
+          channelList: [{ channelNumber: 1, channel: { unitCount: 1_000_000, temperatureType: 2, unitType: 2 } }],
+        },
+      },
+    })
+    await drain()
+
+    const statusRequests = built.connection.published
+      .filter((entry) => entry.topic === buildTopics(IDENTITY).statusRequest)
+      .map((entry) => JSON.parse(entry.payload) as { request: { status: { unitNumberEnd: number } } })
+    expect(statusRequests.length).toBeGreaterThan(0)
+    for (const request of statusRequests) {
+      expect(request.request.status.unitNumberEnd).toBeLessThanOrEqual(MAX_UNITS)
+    }
+    await built.session.stop()
   })
 })

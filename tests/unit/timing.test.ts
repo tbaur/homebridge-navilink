@@ -182,6 +182,20 @@ describe('backoffDelayMs', () => {
     expect(backoffDelayMs({ ...window, random: () => 1 })).toBe(16_000)
   })
 
+  it('never draws a delay below the floor', () => {
+    // Pure full jitter can pick a few milliseconds, which is a full sign-in
+    // straight after a drop. The floor keeps the spread without that end.
+    const window = { ...BACKOFF, attempt: 1, floorMs: 1_000 }
+
+    expect(backoffDelayMs({ ...window, random: () => 0 })).toBe(1_000)
+    expect(backoffDelayMs({ ...window, random: () => 0.5 })).toBe(1_500)
+    expect(backoffDelayMs({ ...window, random: () => 1 })).toBe(2_000)
+  })
+
+  it('caps the floor at the ceiling rather than going past it', () => {
+    expect(backoffDelayMs({ ...BACKOFF, attempt: 1, floorMs: 60_000, random: () => 0 })).toBe(2_000)
+  })
+
   it('gives two clients different delays for the same attempt', () => {
     const draws = [0.1, 0.4, 0.9, 0.23]
     let next = 0

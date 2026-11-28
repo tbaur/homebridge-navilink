@@ -79,7 +79,7 @@ export async function raceTimeout<T>(
 }
 
 /**
- * Exponential backoff with full jitter.
+ * Exponential backoff with full jitter above a floor.
  *
  * Full jitter rather than a fixed delay, and not only to be tidy: this plugin
  * talks to a vendor's shared cloud, so every installation that loses its
@@ -88,6 +88,10 @@ export async function raceTimeout<T>(
  * service came back. Randomising over the whole window, not around it,
  * is what spreads a fleet out.
  *
+ * The window starts at `floorMs` rather than at zero. Pure full jitter can
+ * draw a delay of a few milliseconds, which turns a retry loop into a tight
+ * one exactly when the far end is struggling.
+ *
  * The exponent is capped before it is applied so that a long outage cannot turn
  * the shift into an overflow.
  */
@@ -95,10 +99,12 @@ export function backoffDelayMs(input: {
   attempt: number
   baseMs: number
   maxMs: number
+  floorMs?: number
   random?: () => number
 }): number {
-  const { attempt, baseMs, maxMs, random = Math.random } = input
+  const { attempt, baseMs, maxMs, floorMs = 0, random = Math.random } = input
   const exponent = Math.min(Math.max(attempt - 1, 0), 16)
   const ceiling = Math.min(maxMs, baseMs * 2 ** exponent)
-  return Math.round(ceiling * random())
+  const floor = Math.min(Math.max(floorMs, 0), ceiling)
+  return Math.round(floor + (ceiling - floor) * random())
 }

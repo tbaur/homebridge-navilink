@@ -118,6 +118,38 @@ export const RECONNECT_BACKOFF_BASE_MS = 2_000
 export const RECONNECT_BACKOFF_MAX_MS = 300_000
 
 /**
+ * Shortest reconnect delay jitter may draw.
+ *
+ * Full jitter over `[0, ceiling]` can pick a delay of a few milliseconds,
+ * which is a full sign-in straight after a drop. Half the base delay keeps the
+ * spread and removes the near-zero end of it. A policy choice.
+ */
+export const RECONNECT_BACKOFF_FLOOR_MS = 1_000
+
+/**
+ * How long a session must stay up before a drop starts backoff afresh.
+ *
+ * Without this, a broker that accepts the connection and then drops it at
+ * once (a NAT that kills WebSockets, a policy disconnect) would reset the
+ * backoff on every connect, and the plugin would sign in again every second or
+ * two for as long as that lasted. Every one of those sign-ins succeeds, so the
+ * REST circuit breaker never sees a failure to trip on. Two keepalive periods:
+ * a session that has answered a ping is a working session. A policy choice.
+ */
+export const RECONNECT_STABLE_SESSION_MS = 2 * MQTT_KEEPALIVE_SEC * 1_000
+
+/**
+ * Ceiling for backoff when the account lists none of the configured gateways.
+ *
+ * Usually a configuration mistake, which retrying cannot fix, but a cloud
+ * that briefly returns a short device list looks identical. So the early
+ * retries stay quick and the ceiling is much higher than for an outage: half
+ * an hour rather than five minutes, instead of a full sign-in every five
+ * minutes for as long as the typo stays in the file. A policy choice.
+ */
+export const GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = 30 * 60 * 1_000
+
+/**
  * Default gap between unprompted status requests.
  *
  * The gateway pushes state changes without being asked, so this is a floor on
