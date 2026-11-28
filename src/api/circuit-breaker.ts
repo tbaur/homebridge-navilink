@@ -262,12 +262,4 @@ export class CircuitBreaker {
       throw error
     }
   }
-
-  /** Create a wrapped version of a function with circuit breaker protection. */
-  wrap<T extends unknown[], R>(
-    fn: (...args: T) => Promise<R>,
-    isFailure?: (error: unknown) => boolean,
-  ): (...args: T) => Promise<R> {
-    return (...args: T) => this.execute(() => fn(...args), isFailure)
-  }
 }

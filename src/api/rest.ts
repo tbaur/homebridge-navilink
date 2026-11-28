@@ -36,14 +36,14 @@ import {
 import type { PluginLogger } from '../types'
 import {
   AuthenticationError,
-  CircuitBreakerError,
   ConnectionError,
+  describeError,
   ProtocolError,
 } from '../utils/errors'
+import { asNonEmptyString, asRecord } from '../utils/records'
 import {
   CircuitBreaker,
   CircuitState,
-  DEFAULT_CIRCUIT_BREAKER_CONFIG,
   type CircuitBreakerStatus,
 } from './circuit-breaker'
 import { parseJsonBody, postJson, type JsonPost } from './http'
@@ -165,47 +165,47 @@ export class NaviLinkRest {
       throw new TypeError('sign-in needs an email and a password as two strings')
     }
     return this.guarded(async () => {
-    const response = await this.call('/user/sign-in', { userId: email, password })
-    const body = this.readBody(response.body, 'sign-in')
+      const response = await this.call('/user/sign-in', { userId: email, password })
+      const body = this.readBody(response.body, 'sign-in')
 
-    const data = asRecord(body.data)
-    const token = asRecord(data?.token)
-    const accessToken = asNonEmptyString(token?.accessToken)
-    if (accessToken === undefined || token === undefined || data === undefined) {
+      const data = asRecord(body.data)
+      const token = asRecord(data?.token)
+      const accessToken = asNonEmptyString(token?.accessToken)
+      if (accessToken === undefined || token === undefined || data === undefined) {
       // Deliberately not keyed on the status code. **This API answers a
       // rejected password with HTTP 200** and an error in the body, so a
       // status check alone classifies a wrong password as a transient
       // protocol fault, and then retries it every few seconds until the
       // account is locked. The presence of a token is the only reliable
       // discriminator, so that is what decides success here.
-      throw this.signInFailure(response.status, body)
-    }
-    const accessKeyId = asNonEmptyString(token.accessKeyId)
-    const secretKey = asNonEmptyString(token.secretKey)
-    const sessionToken = asNonEmptyString(token.sessionToken)
-    if (accessKeyId === undefined || secretKey === undefined || sessionToken === undefined) {
-      throw new ProtocolError(
-        'the sign-in response carried no AWS IoT credentials, so live status is not available',
-      )
-    }
-    const userSeq = readUserSeq(data)
-    if (userSeq === undefined) {
-      throw new ProtocolError('the sign-in response carried no account identifier')
-    }
+        throw this.signInFailure(response.status, body)
+      }
+      const accessKeyId = asNonEmptyString(token.accessKeyId)
+      const secretKey = asNonEmptyString(token.secretKey)
+      const sessionToken = asNonEmptyString(token.sessionToken)
+      if (accessKeyId === undefined || secretKey === undefined || sessionToken === undefined) {
+        throw new ProtocolError(
+          'the sign-in response carried no AWS IoT credentials, so live status is not available',
+        )
+      }
+      const userSeq = readUserSeq(data)
+      if (userSeq === undefined) {
+        throw new ProtocolError('the sign-in response carried no account identifier')
+      }
 
-    return {
-      userSeq,
-      accessToken,
-      refreshToken: asNonEmptyString(token.refreshToken),
-      credentials: {
-        accessKeyId,
-        secretKey,
-        sessionToken,
-        endpoint: IOT_ENDPOINT,
-        region: IOT_REGION,
-      },
-      expiresAt: this.now() + this.sessionLifetimeMs(token),
-    }
+      return {
+        userSeq,
+        accessToken,
+        refreshToken: asNonEmptyString(token.refreshToken),
+        credentials: {
+          accessKeyId,
+          secretKey,
+          sessionToken,
+          endpoint: IOT_ENDPOINT,
+          region: IOT_REGION,
+        },
+        expiresAt: this.now() + this.sessionLifetimeMs(token),
+      }
     })
   }
 
@@ -237,37 +237,37 @@ export class NaviLinkRest {
     offset: number,
   ): Promise<{ entries: ListedDevice[]; isFull: boolean }> {
     return this.guarded(async () => {
-    const response = await this.call(
-      '/device/list',
-      { offset, count: DEVICE_LIST_PAGE_SIZE, userId: input.email },
-      input.accessToken,
-    )
-    const body = this.readBody(response.body, 'device list')
-    if (response.status === 401 || response.status === 403) {
-      throw new AuthenticationError('the cloud rejected the session token when listing devices')
-    }
-    if (response.status !== 200) {
-      throw new ProtocolError(
-        `the device list failed: ${describeApiFailure(response.status, body)}`,
+      const response = await this.call(
+        '/device/list',
+        { offset, count: DEVICE_LIST_PAGE_SIZE, userId: input.email },
+        input.accessToken,
       )
-    }
-    // Two shapes have been seen: a bare array, and an object wrapping one.
-    // Both are accepted rather than one being declared correct, because there
-    // is no specification to be right about.
-    const data: unknown = body.data
-    const raw = Array.isArray(data)
-      ? data
-      : (asRecord(data)?.deviceList ?? asRecord(data)?.devices)
-    if (!Array.isArray(raw)) {
-      throw new ProtocolError('the device list response did not contain a list of devices')
-    }
-    return {
-      entries: raw.flatMap((entry) => {
-        const device = this.readListedDevice(entry)
-        return device === undefined ? [] : [device]
-      }),
-      isFull: raw.length >= DEVICE_LIST_PAGE_SIZE,
-    }
+      const body = this.readBody(response.body, 'device list')
+      if (response.status === 401 || response.status === 403) {
+        throw new AuthenticationError('the cloud rejected the session token when listing devices')
+      }
+      if (response.status !== 200) {
+        throw new ProtocolError(
+          `the device list failed: ${describeApiFailure(response.status, body)}`,
+        )
+      }
+      // Two shapes have been seen: a bare array, and an object wrapping one.
+      // Both are accepted rather than one being declared correct, because there
+      // is no specification to be right about.
+      const data: unknown = body.data
+      const raw = Array.isArray(data)
+        ? data
+        : (asRecord(data)?.deviceList ?? asRecord(data)?.devices)
+      if (!Array.isArray(raw)) {
+        throw new ProtocolError('the device list response did not contain a list of devices')
+      }
+      return {
+        entries: raw.flatMap((entry) => {
+          const device = this.readListedDevice(entry)
+          return device === undefined ? [] : [device]
+        }),
+        isFull: raw.length >= DEVICE_LIST_PAGE_SIZE,
+      }
     })
   }
 
@@ -340,25 +340,7 @@ export class NaviLinkRest {
    * slot cannot wedge.
    */
   private async guarded<T>(work: () => Promise<T>): Promise<T> {
-    if (!this.circuitBreaker.canRequest()) {
-      const status = this.circuitBreaker.getStatus()
-      throw new CircuitBreakerError(
-        status.remainingResetTime ?? DEFAULT_CIRCUIT_BREAKER_CONFIG.resetTimeout,
-      )
-    }
-    if (this.circuitBreaker.state === CircuitState.HALF_OPEN) {
-      this.circuitBreaker.trackHalfOpenRequest()
-    }
-    try {
-      const result = await work()
-      this.circuitBreaker.recordSuccess()
-      return result
-    } catch (error) {
-      if (this.circuitBreaker.state === CircuitState.HALF_OPEN || isCircuitBreakerFailure(error)) {
-        this.circuitBreaker.recordFailure()
-      }
-      throw error
-    }
+    return this.circuitBreaker.execute(work, isCircuitBreakerFailure)
   }
 
   /**
@@ -471,6 +453,41 @@ export class NaviLinkRest {
 }
 
 /**
+ * Read the firmware of each gateway, skipping any that will not say.
+ *
+ * Firmware is a nicety, so one gateway's failure is a debug line and not a
+ * reason to lose the others'. Shared by the session and by discovery, which
+ * both want the same map.
+ */
+export async function readFirmwareFor(
+  rest: Pick<NaviLinkRest, 'readFirmware'>,
+  log: PluginLogger,
+  input: {
+    email: string
+    accessToken: string
+    gateways: readonly { macAddress: string; additionalValue: string }[]
+  },
+): Promise<Map<string, string>> {
+  const byMac = new Map<string, string>()
+  for (const gateway of input.gateways) {
+    try {
+      const firmware = await rest.readFirmware({
+        email: input.email,
+        accessToken: input.accessToken,
+        macAddress: gateway.macAddress,
+        additionalValue: gateway.additionalValue,
+      })
+      if (firmware !== undefined) {
+        byMac.set(gateway.macAddress, firmware)
+      }
+    } catch (error) {
+      log.debug(`could not read gateway firmware: ${describeError(error)}`)
+    }
+  }
+  return byMac
+}
+
+/**
  * Errors that should count against the circuit breaker: the cloud could not
  * be reached, or it answered with something we cannot parse. A rejected
  * password is the user's problem, not service health.
@@ -506,14 +523,4 @@ function readUserSeq(data: Record<string, unknown>): string | undefined {
     return String(nested)
   }
   return undefined
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}
-
-function asNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
 }

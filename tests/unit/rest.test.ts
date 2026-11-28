@@ -13,7 +13,7 @@
  */
 
 import type { JsonPost } from '../../src/api/http'
-import { NaviLinkRest } from '../../src/api/rest'
+import { NaviLinkRest, readFirmwareFor } from '../../src/api/rest'
 import { AuthenticationError, CircuitBreakerError, ConnectionError, ProtocolError } from '../../src/utils/errors'
 import { FAKE_ASIA_KEY } from '../helpers/secrets'
 
@@ -224,7 +224,7 @@ describe('listDevices', () => {
     code: 200,
     data: [{
       macAddress: 'A1B2C3D4E5F6',
-      additionalValue: '5089',
+      additionalValue: 'SERIAL-0001',
       deviceType: 1,
       homeSeq: 200_000,
       deviceName: 'Zone One',
@@ -423,5 +423,30 @@ describe('circuit breaker', () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+})
+
+describe('readFirmwareFor', () => {
+  it('keeps the gateways that answered when another one fails', async () => {
+    const log = makeLog()
+    const rest = {
+      readFirmware: jest.fn(({ macAddress }: { macAddress: string }) => (
+        macAddress === 'a1b2c3d4e5f6'
+          ? Promise.reject(new ConnectionError('socket hang up'))
+          : Promise.resolve('4352')
+      )),
+    }
+
+    const byMac = await readFirmwareFor(rest, log, {
+      email: 'someone@example.com',
+      accessToken: 't',
+      gateways: [
+        { macAddress: 'a1b2c3d4e5f6', additionalValue: '' },
+        { macAddress: 'f6e5d4c3b2a1', additionalValue: '' },
+      ],
+    })
+
+    expect([...byMac]).toEqual([['f6e5d4c3b2a1', '4352']])
+    expect(log.debug).toHaveBeenCalledWith('could not read gateway firmware: socket hang up')
   })
 })

@@ -31,7 +31,7 @@ const context: RequestContext = {
   homeSeq: '200000',
   userSeq: '100000',
   clientId: 'client-1',
-  additionalValue: '5089',
+  additionalValue: 'SERIAL-0001',
 }
 const topics = buildTopics(context)
 const control = {
@@ -68,7 +68,6 @@ describe('command codes', () => {
     expect(Command.DHW_TEMPERATURE).toBe(33_554_435)
     expect(Command.HEAT_TEMPERATURE).toBe(33_554_436)
     expect(Command.ON_DEMAND).toBe(33_554_437)
-    expect(Command.RECIRCULATION_TEMPERATURE).toBe(33_554_439)
   })
 
   it('uses 1 and 2 for on and off, not 1 and 0', () => {
@@ -96,7 +95,7 @@ describe('the request envelope', () => {
   it('addresses the gateway in every request', () => {
     expect(frame.request.macAddress).toBe('a1b2c3d4e5f6')
     expect(frame.request.deviceType).toBe(1)
-    expect(frame.request.additionalValue).toBe('5089')
+    expect(frame.request.additionalValue).toBe('SERIAL-0001')
   })
 
   it('sends a sessionID the cloud will mangle but nothing depends on', () => {

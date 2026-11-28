@@ -25,6 +25,7 @@
 
 import { MAX_UNITS } from '../settings'
 import type { ApplianceFamily, ChannelObservation, UnitReadings } from '../types'
+import { asRecord, readInteger } from '../utils/records'
 import {
   decodeWireTemperature,
   scaleFromTemperatureType,
@@ -355,6 +356,35 @@ function clampUnitCount(value: number | undefined): number {
 }
 
 /**
+ * How many units a channel description reports, bounded to {@link MAX_UNITS}.
+ *
+ * The only reader of `unitCount` for a request. The status request asks for
+ * units `1..unitCount`, so the bound has to apply here, where the request is
+ * built, and not only where an observation is decoded.
+ */
+export function unitCountOf(description: Readonly<Record<string, unknown>> | undefined): number {
+  return clampUnitCount(readInteger(description?.unitCount))
+}
+
+/** The readings an appliance may or may not report, set only when it does. */
+const OPTIONAL_READINGS = [
+  'dhwSetpoint',
+  'dhwMin',
+  'dhwMax',
+  'heatSetpoint',
+  'heatMin',
+  'heatMax',
+  'dhwOutlet',
+  'dhwInlet',
+  'heatSupply',
+  'heatReturn',
+  'outdoor',
+] as const
+
+/** @see OPTIONAL_READINGS */
+type OptionalReading = (typeof OPTIONAL_READINGS)[number]
+
+/**
  * Copy only the defined entries.
  *
  * `exactOptionalPropertyTypes` is not on, but the distinction still matters at
@@ -365,21 +395,12 @@ function clampUnitCount(value: number | undefined): number {
  */
 function assignDefined(
   target: ChannelObservation,
-  values: Readonly<Record<string, number | undefined>>,
+  values: Readonly<Record<OptionalReading, number | undefined>>,
 ): void {
-  for (const [key, value] of Object.entries(values)) {
+  for (const key of OPTIONAL_READINGS) {
+    const value = values[key]
     if (value !== undefined) {
-      (target as unknown as Record<string, number>)[key] = value
+      target[key] = value
     }
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}
-
-function readInteger(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined
 }

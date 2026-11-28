@@ -67,10 +67,8 @@ export const Command = {
   DHW_TEMPERATURE: 0x0200_0003,
   /** Set the space-heating water setpoint. */
   HEAT_TEMPERATURE: 0x0200_0004,
-  /** Start, stop or warm up the recirculation pump. */
+  /** Start or stop the recirculation pump. */
   ON_DEMAND: 0x0200_0005,
-  /** Set the recirculation setpoint. */
-  RECIRCULATION_TEMPERATURE: 0x0200_0007,
 } as const
 
 /**
@@ -88,7 +86,6 @@ export const ControlMode = {
   DHW_TEMPERATURE: 'DHWTemperature',
   HEAT_TEMPERATURE: 'heatTemperature',
   ON_DEMAND: 'onDemand',
-  RECIRCULATION_TEMPERATURE: 'recirculation',
 } as const
 
 /**
@@ -103,13 +100,38 @@ export const OnOff = {
   OFF: 2,
 } as const
 
-/** On-demand recirculation takes a third value the other flags do not. */
-export const ON_DEMAND_WARMUP = 3
-
 /** What one request needs to address a gateway. */
 export interface RequestContext extends TopicIdentity {
   /** The opaque discriminator from the device list. Often an empty string. */
   additionalValue: string
+}
+
+/** What the device list says about one gateway, as far as addressing goes. */
+export interface GatewayAddress {
+  macAddress: string
+  deviceType: number
+  homeSeq: string
+  additionalValue: string
+}
+
+/**
+ * The context every request to one gateway carries.
+ *
+ * Built in one place for the session and for discovery, so the two cannot
+ * disagree about how a gateway is addressed.
+ */
+export function requestContextFor(
+  gateway: GatewayAddress,
+  session: { userSeq: string; clientId: string },
+): RequestContext {
+  return {
+    macAddress: gateway.macAddress,
+    deviceType: gateway.deviceType,
+    homeSeq: gateway.homeSeq,
+    additionalValue: gateway.additionalValue,
+    userSeq: session.userSeq,
+    clientId: session.clientId,
+  }
 }
 
 /** A frame ready to publish: where it goes, and what it says. */

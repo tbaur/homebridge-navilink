@@ -36,21 +36,23 @@ import {
   hasUsableHeatingLoop,
   isFlagOn,
   parseChannelInfo,
+  unitCountOf,
   type ChannelInfo,
 } from './api/channel'
 import { makeDeviceId } from './api/identity'
-import { MqttConnection, type MqttConnectionOptions } from './api/mqtt'
+import { openIotConnection } from './api/iot-connection'
+import type { MqttConnection, MqttConnectionOptions } from './api/mqtt'
 import {
   channelInfoRequest,
   channelStatusRequest,
+  requestContextFor,
   type RequestContext,
 } from './api/protocol'
-import { NaviLinkRest, type ListedDevice } from './api/rest'
+import { NaviLinkRest, readFirmwareFor, type ListedDevice } from './api/rest'
 import { buildTopics, classifyTopic, responseTopic, type FrameKind } from './api/topics'
 import { DEFAULT_MODEL, DISCOVERY_BUDGET_MS, STATUS_RESPONSE_TIMEOUT_MS } from './settings'
 import type { DiscoveredDevice, PluginLogger } from './types'
 import {
-  describeError,
   forDisplay,
   labelAppliance,
   maskMac,
@@ -102,7 +104,11 @@ export class NaviLinkDiscovery {
     const found: DiscoveredDevice[] = []
 
     await this.withConnection(email, password, async (session) => {
-      const firmware = await this.readFirmware(email, session.accessToken, session.gateways)
+      const firmware = await readFirmwareFor(this.rest, this.log, {
+        email,
+        accessToken: session.accessToken,
+        gateways: session.gateways.map((gateway) => gateway.entry),
+      })
       for (const gateway of session.gateways) {
         const { channels } = await session.describe(gateway)
         const extra = firmware.has(gateway.entry.macAddress)
@@ -220,7 +226,10 @@ export class NaviLinkDiscovery {
   /**
    * Open MQTT, trying both Host header signatures, then run the work.
    *
-   * The connection is closed on every path, including the timeout.
+   * The signature fallback is {@link openIotConnection}, shared with the
+   * session. Only a failure to connect moves on to the next signature: an
+   * error from the work itself is the caller's, and is thrown. The connection
+   * is closed on every path, including the timeout.
    */
   private async withMqttSession(input: {
     tokens: Awaited<ReturnType<NaviLinkRest['signIn']>>
@@ -228,101 +237,34 @@ export class NaviLinkDiscovery {
     clientId: string
     work: (session: DiscoverySession) => Promise<void>
   }): Promise<void> {
-    let lastError: unknown
-    for (const signHostWithPort of [false, true]) {
-      const opened = await this.tryMqttSession({ ...input, signHostWithPort })
-      if (opened === true) {
-        return
-      }
-      lastError = opened
-    }
-    throw lastError instanceof Error ? lastError : new Error('could not open the MQTT connection')
-  }
-
-  /**
-   * One signature attempt. Returns true on success, or the connect error.
-   *
-   * An error after the connection is up is thrown, not returned: that is the
-   * caller's work failing, not a reason to try `:443`.
-   */
-  private async tryMqttSession(input: {
-    tokens: Awaited<ReturnType<NaviLinkRest['signIn']>>
-    listed: readonly ListedDevice[]
-    clientId: string
-    signHostWithPort: boolean
-    work: (session: DiscoverySession) => Promise<void>
-  }): Promise<true | unknown> {
-    const connectionOptions: MqttConnectionOptions = {
+    const session = new DiscoverySession({
       log: this.log,
-      credentials: input.tokens.credentials,
+      listed: input.listed,
+      userSeq: input.tokens.userSeq,
       clientId: input.clientId,
-      signHostWithPort: input.signHostWithPort,
-    }
-    const connection = this.options.createConnection?.(connectionOptions)
-      ?? new MqttConnection(connectionOptions)
-    let opened = false
-    try {
-      const session = new DiscoverySession({
+      accessToken: input.tokens.accessToken,
+    })
+    const connection = await openIotConnection({
+      log: this.log,
+      options: {
         log: this.log,
-        connection,
-        listed: input.listed,
-        userSeq: input.tokens.userSeq,
+        credentials: input.tokens.credentials,
         clientId: input.clientId,
-        accessToken: input.tokens.accessToken,
-      })
-      await session.open()
-      opened = true
+      },
+      createConnection: this.options.createConnection,
+      prepare: (candidate) => session.attach(candidate),
+      subscribe: (candidate) => session.subscribeAll(candidate),
+    })
+    try {
       const outcome = await raceTimeout(input.work(session), DISCOVERY_BUDGET_MS)
       if (outcome === TIMED_OUT) {
         this.log.warn(
           `discovery timeout ${Math.round(DISCOVERY_BUDGET_MS / 1_000)}s; incomplete`,
         )
       }
-      return true
-    } catch (error) {
-      if (opened) {
-        throw error
-      }
-      this.log.debug(
-        `MQTT connect failed with host${input.signHostWithPort ? ':443' : ''} signature: `
-        + describeError(error),
-      )
-      return error
     } finally {
       connection.close()
     }
-  }
-
-  /**
-   * Read each gateway's firmware, for the card.
-   *
-   * Cosmetic, so a failure is not one: this endpoint answers 403 on some
-   * accounts whose device list works perfectly well. The same endpoint also
-   * carries the installation's street address and coordinates, which is why
-   * it is read through a method that returns only the version.
-   */
-  private async readFirmware(
-    email: string,
-    accessToken: string,
-    gateways: readonly GatewayConversation[],
-  ): Promise<Map<string, string>> {
-    const byMac = new Map<string, string>()
-    for (const gateway of gateways) {
-      try {
-        const version = await this.rest.readFirmware({
-          email,
-          accessToken,
-          macAddress: gateway.entry.macAddress,
-          additionalValue: gateway.entry.additionalValue,
-        })
-        if (version !== undefined) {
-          byMac.set(gateway.entry.macAddress, version)
-        }
-      } catch (error) {
-        this.log.debug(`could not read gateway firmware: ${describeError(error)}`)
-      }
-    }
-    return byMac
   }
 }
 
@@ -340,7 +282,8 @@ class DiscoverySession {
 
   private readonly log: PluginLogger
 
-  private readonly connection: MqttConnection
+  /** The connection being tried, then the one that opened. */
+  private connection: MqttConnection | undefined
 
   private waiting: {
     kind: FrameKind
@@ -351,34 +294,29 @@ class DiscoverySession {
 
   constructor(input: {
     log: PluginLogger
-    connection: MqttConnection
     listed: readonly ListedDevice[]
     userSeq: string
     clientId: string
     accessToken: string
   }) {
     this.log = input.log
-    this.connection = input.connection
     this.accessToken = input.accessToken
     this.gateways = input.listed.map((entry) => {
-      const context: RequestContext = {
-        macAddress: entry.macAddress,
-        deviceType: entry.deviceType,
-        homeSeq: entry.homeSeq,
-        additionalValue: entry.additionalValue,
-        userSeq: input.userSeq,
-        clientId: input.clientId,
-      }
+      const context = requestContextFor(entry, { userSeq: input.userSeq, clientId: input.clientId })
       return { entry, context, topics: buildTopics(context) }
     })
   }
 
-  /** Connect and subscribe to every gateway's answers. */
-  async open(): Promise<void> {
-    this.connection.onMessage((message) => this.receive(message.topic, message.payload))
-    await this.connection.connect()
+  /** Listen on a connection before it connects, so no early answer is missed. */
+  attach(connection: MqttConnection): void {
+    this.connection = connection
+    connection.onMessage((message) => this.receive(message.topic, message.payload))
+  }
+
+  /** Subscribe to every gateway's answers. */
+  async subscribeAll(connection: MqttConnection): Promise<void> {
     for (const gateway of this.gateways) {
-      await this.connection.subscribe(
+      await connection.subscribe(
         gateway.topics.subscriptions.map((topic) => ({ topic, qos: 1 as const })),
       )
     }
@@ -411,9 +349,7 @@ class DiscoverySession {
     gateway: GatewayConversation,
     channel: ChannelInfo,
   ): Promise<unknown | undefined> {
-    const unitCount = typeof channel.raw.unitCount === 'number' && channel.raw.unitCount >= 1
-      ? Math.trunc(channel.raw.unitCount)
-      : 1
+    const unitCount = unitCountOf(channel.raw)
     return this.exchange(gateway, 'channelstatus', channelStatusRequest({
       context: gateway.context,
       topics: gateway.topics,
@@ -429,6 +365,10 @@ class DiscoverySession {
     kind: FrameKind,
     request: { topic: string; payload: string },
   ): Promise<unknown | undefined> {
+    const connection = this.connection
+    if (connection === undefined) {
+      throw new Error('discovery has no connection')
+    }
     const sessionTopic = responseTopic(gateway.context, kind)
     const sessionPrefix = sessionTopic.slice(0, sessionTopic.lastIndexOf('/') + 1)
     const answered = new Promise<unknown>((resolve) => {
@@ -439,7 +379,7 @@ class DiscoverySession {
         resolve,
       }
     })
-    await this.connection.publish(request.topic, request.payload, STATUS_RESPONSE_TIMEOUT_MS)
+    await connection.publish(request.topic, request.payload, STATUS_RESPONSE_TIMEOUT_MS)
     const frame = await raceTimeout(answered, STATUS_RESPONSE_TIMEOUT_MS)
     this.waiting = undefined
     return frame === TIMED_OUT ? undefined : frame

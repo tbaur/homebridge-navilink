@@ -198,19 +198,6 @@ describe('CircuitBreaker', () => {
     })
   })
 
-  describe('wrap', () => {
-    it('wraps a function with circuit breaker protection', async () => {
-      const breaker = new CircuitBreaker({ failureThreshold: 1 })
-      const fn = jest.fn().mockResolvedValue('result')
-      const wrapped = breaker.wrap(fn)
-
-      const result = await wrapped('arg1', 'arg2')
-
-      expect(result).toBe('result')
-      expect(fn).toHaveBeenCalledWith('arg1', 'arg2')
-    })
-  })
-
   describe('reset', () => {
     it('resets all state', () => {
       const breaker = new CircuitBreaker({ failureThreshold: 1 })

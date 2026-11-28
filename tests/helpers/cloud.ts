@@ -199,7 +199,7 @@ export function tokens(overrides: Partial<NaviLinkSessionTokens> = {}): NaviLink
 export function listedDevice(overrides: Partial<ListedDevice> = {}): ListedDevice {
   return {
     macAddress: MAC,
-    additionalValue: '5089',
+    additionalValue: 'SERIAL-0001',
     deviceType: 1,
     homeSeq: IDENTITY.homeSeq,
     deviceName: 'Boiler',
