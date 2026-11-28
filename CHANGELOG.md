@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/tbaur/homebridge-navilink/compare/v1.1.2...v1.1.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* harden the cloud session, thermostats and settings page ([#52](https://github.com/tbaur/homebridge-navilink/issues/52)) ([2e85505](https://github.com/tbaur/homebridge-navilink/commit/2e85505f3bc061954bb1423fb961d88451e80294))
+
 ## [1.1.2](https://github.com/tbaur/homebridge-navilink/compare/v1.1.1...v1.1.2) (2026-11-27)
 
 
