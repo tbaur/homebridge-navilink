@@ -28,6 +28,9 @@ const sharedRules = {
   'semi': ['error', 'never'],
   'quotes': ['error', 'single', { avoidEscape: true, allowTemplateLiterals: true }],
   'comma-dangle': ['error', 'always-multiline'],
+  // Two spaces. A body that lost its indentation inside a callback reads as
+  // if it ran outside it.
+  'indent': ['error', 2, { SwitchCase: 1 }],
 }
 
 module.exports = [
@@ -86,7 +89,11 @@ module.exports = [
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
-      '@typescript-eslint/no-floating-promises': 'error',
+      // `void promise` is not an exemption. A fire-and-forget call from a
+      // socket event or a timer has nobody to hand its rejection to, and an
+      // unhandled rejection ends the Homebridge process. Each one gets an
+      // explicit `.catch`.
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
       '@typescript-eslint/require-await': 'error',
