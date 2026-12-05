@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/tbaur/homebridge-navilink/compare/v1.1.4...v1.2.0) (2026-12-05)
+
+
+### Features
+
+* choose hot water and heating temperature sensors separately ([#66](https://github.com/tbaur/homebridge-navilink/issues/66)) ([9d47352](https://github.com/tbaur/homebridge-navilink/commit/9d473527698b9e99bcd254d76775470ae6b77dd0))
+
+
+### Bug Fixes
+
+* bump @homebridge/plugin-ui-utils from 2.3.0 to 2.3.1 ([#60](https://github.com/tbaur/homebridge-navilink/issues/60)) ([d6acd2f](https://github.com/tbaur/homebridge-navilink/commit/d6acd2fc4fa7de609cd8f9e9e5f41b52d53ec9af))
+* keep heating flow and return for appliances not in the family table ([#65](https://github.com/tbaur/homebridge-navilink/issues/65)) ([b8a302b](https://github.com/tbaur/homebridge-navilink/commit/b8a302bd3048a63b9eb32d6dccc7245060e1a0ac))
+* stop showing heating flow and return on water heaters ([#61](https://github.com/tbaur/homebridge-navilink/issues/61)) ([ad9de05](https://github.com/tbaur/homebridge-navilink/commit/ad9de054ccc427b49492a7679121a50b7bb08685))
+
 ## [1.1.4](https://github.com/tbaur/homebridge-navilink/compare/v1.1.3...v1.1.4) (2026-11-28)
 
 
