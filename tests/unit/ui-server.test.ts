@@ -42,6 +42,7 @@ interface Appliance {
     dhw: boolean
     heating: boolean
     recirculation: boolean
+    heatingSensors: boolean
     outdoorSensor: boolean
   }
 }
@@ -135,7 +136,7 @@ function appliance(overrides: Partial<Appliance> = {}): Appliance {
     firmware: '4352',
     online: true,
     described: true,
-    capabilities: { dhw: true, heating: true, recirculation: true, outdoorSensor: false },
+    capabilities: { dhw: true, heating: true, recirculation: true, heatingSensors: true, outdoorSensor: false },
     ...overrides,
   }
 }
@@ -322,7 +323,7 @@ describe('a successful discovery', () => {
     // Offering a hot water thermostat on a boiler with no domestic loop
     // creates a tile that reports nothing and accepts nothing.
     const { api } = makeApi(() => [appliance({
-      capabilities: { dhw: false, heating: true, recirculation: false, outdoorSensor: false },
+      capabilities: { dhw: false, heating: true, recirculation: false, heatingSensors: true, outdoorSensor: false },
     })])
     const discover = start(api)
 
@@ -335,7 +336,7 @@ describe('a successful discovery', () => {
     // Pressing a button called Sign in is not a request to let HomeKit run
     // the central heating. That one is turned on deliberately or not at all.
     const { api } = makeApi(() => [appliance({
-      capabilities: { dhw: true, heating: true, recirculation: true, outdoorSensor: true },
+      capabilities: { dhw: true, heating: true, recirculation: true, heatingSensors: true, outdoorSensor: true },
     })])
     const discover = start(api)
 
@@ -348,7 +349,8 @@ describe('a successful discovery', () => {
       power: false,
       recirculation: false,
       fault: false,
-      temperatureSensors: false,
+      dhwSensors: false,
+      heatingSensors: false,
       outdoorSensor: false,
     })
   })
@@ -375,6 +377,7 @@ describe('a successful discovery', () => {
       dhw: true,
       heating: true,
       recirculation: true,
+      heatingSensors: true,
       outdoorSensor: false,
     })
   })

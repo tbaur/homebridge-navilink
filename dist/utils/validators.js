@@ -293,7 +293,11 @@ function validateDevice(input) {
         power: device.power === true,
         recirculation: device.recirculation === true,
         fault: device.fault === true,
-        temperatureSensors: device.temperatureSensors === true,
+        // `temperatureSensors` used to switch all four probes at once. An entry
+        // that still has it keeps what it had for any pair whose own key is
+        // absent, so an upgrade does not take tiles away.
+        dhwSensors: (device.dhwSensors ?? device.temperatureSensors) === true,
+        heatingSensors: (device.heatingSensors ?? device.temperatureSensors) === true,
         outdoorSensor: device.outdoorSensor === true,
     };
 }
@@ -379,12 +383,12 @@ function validateConfig(config) {
  * (`Zone One Hot Water`). Two appliances on one prefix keep the appliance
  * name after it so the tiles stay distinct.
  *
- * The probe accessories are created unconditionally when `temperatureSensors`
- * is on, rather than only for the probes the appliance turns out to report.
- * Whether a probe exists is only knowable from a live status frame, which
- * arrives after accessories are registered, and creating them later would mean
- * an accessory appearing minutes into a session. Each one disables itself on
- * the first observation that shows nothing behind it.
+ * The probe accessories are created unconditionally when `dhwSensors` or
+ * `heatingSensors` is on, rather than only for the probes the appliance turns
+ * out to report. Whether a probe exists is only knowable from a live status
+ * frame, which arrives after accessories are registered, and creating them
+ * later would mean an accessory appearing minutes into a session. Each one
+ * disables itself on the first observation that shows nothing behind it.
  */
 function resolveAccessories(devices, warnings, accessoryPrefix = '') {
     const accessories = [];
@@ -409,8 +413,11 @@ function resolveAccessories(devices, warnings, accessoryPrefix = '') {
         if (device.fault) {
             accessories.push({ kind: 'fault', deviceId: device.id, name: nameOf(device, 'Fault') });
         }
-        if (device.temperatureSensors) {
-            accessories.push({ kind: 'dhwOutlet', deviceId: device.id, name: nameOf(device, 'Hot Water Out') }, { kind: 'dhwInlet', deviceId: device.id, name: nameOf(device, 'Hot Water In') }, { kind: 'heatSupply', deviceId: device.id, name: nameOf(device, 'Heating Flow') }, { kind: 'heatReturn', deviceId: device.id, name: nameOf(device, 'Heating Return') });
+        if (device.dhwSensors) {
+            accessories.push({ kind: 'dhwOutlet', deviceId: device.id, name: nameOf(device, 'Hot Water Out') }, { kind: 'dhwInlet', deviceId: device.id, name: nameOf(device, 'Hot Water In') });
+        }
+        if (device.heatingSensors) {
+            accessories.push({ kind: 'heatSupply', deviceId: device.id, name: nameOf(device, 'Heating Flow') }, { kind: 'heatReturn', deviceId: device.id, name: nameOf(device, 'Heating Return') });
         }
         if (device.outdoorSensor) {
             accessories.push({ kind: 'outdoor', deviceId: device.id, name: nameOf(device, 'Outdoor') });

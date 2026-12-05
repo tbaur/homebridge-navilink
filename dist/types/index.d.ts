@@ -65,7 +65,17 @@ export interface NaviLinkDeviceConfig {
     power?: boolean;
     recirculation?: boolean;
     fault?: boolean;
-    /** Expose the inlet, outlet, supply and return probes the appliance reports. */
+    /** Expose the hot water inlet and outlet probes. */
+    dhwSensors?: boolean;
+    /** Expose the heating flow and return probes, on an appliance with a heating loop. */
+    heatingSensors?: boolean;
+    /**
+     * The one switch for all four probes, from before the hot water pair and
+     * the heating pair could be chosen separately. Read only for a pair whose
+     * own key is absent. The settings page writes the two new keys in its place.
+     *
+     * @deprecated Use {@link dhwSensors} and {@link heatingSensors}.
+     */
     temperatureSensors?: boolean;
     /** Expose the outdoor probe, on an installation that has one fitted. */
     outdoorSensor?: boolean;
@@ -151,7 +161,8 @@ export interface ResolvedDevice {
     power: boolean;
     recirculation: boolean;
     fault: boolean;
-    temperatureSensors: boolean;
+    dhwSensors: boolean;
+    heatingSensors: boolean;
     outdoorSensor: boolean;
 }
 /** One accessory to expose, derived from a {@link ResolvedDevice}. */
@@ -356,6 +367,11 @@ export interface DiscoveredDevice {
         dhw: boolean;
         heating: boolean;
         recirculation: boolean;
+        /**
+         * The family is not known to be a water heater, so flow and return are
+         * read. Looser than `heating`, which also needs a commissioned loop.
+         */
+        heatingSensors: boolean;
         outdoorSensor: boolean;
     };
 }

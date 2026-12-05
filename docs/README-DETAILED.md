@@ -96,18 +96,22 @@ The code and sub-code go to the log once per change (`error 12.3`, then `fault c
 
 Paging this condition through homebridge-pagerduty does not require this tile. See [PagerDuty](#pagerduty).
 
-### Temperature sensors (`temperatureSensors`)
+### Temperature sensors (`dhwSensors`, `heatingSensors`)
 
-One tick, four sensors:
+Two ticks, two sensors each:
 
-| Sensor | Field |
-| --- | --- |
-| Hot Water Out | `avgOutletTemp` |
-| Hot Water In | `avgInletTemp` |
-| Heating Flow | `avgSupplyTemp` |
-| Heating Return | `avgReturnTemp` |
+| Option | Sensor | Field |
+| --- | --- | --- |
+| `dhwSensors` | Hot Water Out | `avgOutletTemp` |
+| `dhwSensors` | Hot Water In | `avgInletTemp` |
+| `heatingSensors` | Heating Flow | `avgSupplyTemp` |
+| `heatingSensors` | Heating Return | `avgReturnTemp` |
 
-Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`). On a water heater (NPE, NPE2, NPN, NVW and their cascades) Heating Flow and Heating Return always do this, and the log says `no heating loop on a water heater`: the appliance has no heating loop, and the values it sends in those fields are placeholders. The flow-and-return pair is genuinely useful: the difference between them is how much heat the system is actually delivering.
+Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`).
+
+After a sign-in, the settings page does not offer the heating pair on a water heater (NPE, NPE2, NPN, NVW and their cascades). A water heater has no heating loop, and the values it sends in those fields are placeholders, so the plugin ignores them even if the pair is turned on by hand: both sensors report No Response and the log says `no heating loop on a water heater`. The flow-and-return pair is genuinely useful on a boiler or combi: the difference between them is how much heat the system is actually delivering.
+
+Before version 1.2.0 one option, `temperatureSensors`, turned on all four. A configuration that still has it keeps all four sensors for any pair whose own key is absent. The settings page writes `dhwSensors` and `heatingSensors` in its place the next time it is opened.
 
 ### Outdoor sensor (`outdoorSensor`)
 
@@ -171,7 +175,8 @@ A trailing space on the password is trimmed. A password manager will happily pas
 | `power` | boolean | `false` | Power switch |
 | `recirculation` | boolean | `false` | Recirculation switch |
 | `fault` | boolean | `false` | Fault contact sensor |
-| `temperatureSensors` | boolean | `false` | The four probe sensors |
+| `dhwSensors` | boolean | `false` | Hot water in and out sensors |
+| `heatingSensors` | boolean | `false` | Heating flow and return sensors. Only for an appliance with a heating loop |
 | `outdoorSensor` | boolean | `false` | Outdoor probe |
 
 Hot water is the only one on by default. Everything else is opt-in, including space heating.
@@ -201,7 +206,8 @@ Hot water is the only one on by default. Everything else is opt-in, including sp
           "power": true,
           "recirculation": false,
           "fault": true,
-          "temperatureSensors": true,
+          "dhwSensors": true,
+          "heatingSensors": true,
           "outdoorSensor": false
         }
       ]

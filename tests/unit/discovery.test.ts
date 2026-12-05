@@ -22,6 +22,7 @@ import {
 } from '../helpers/cloud'
 import { fakeLogger } from '../helpers/hap'
 import channelInfoFrame from '../fixtures/ncb-240e.channelinfo.json'
+import waterHeaterInfoFrame from '../fixtures/nhw700-199ae.channelinfo.json'
 
 /** Answer the next channel-info request as soon as it is published. */
 function autoAnswer(connection: FakeConnection, options: {
@@ -114,6 +115,78 @@ describe('describing an account', () => {
     // The recorded NCB-240E has no outdoor probe. Offering the tile anyway
     // would put a permanent No Response in somebody's Home app.
     expect(found?.capabilities.outdoorSensor).toBe(false)
+    expect(found?.capabilities.heatingSensors).toBe(true)
+  })
+
+  it('offers no heating sensors on a water heater', async () => {
+    // A water heater has no heating loop, so its flow and return tiles could
+    // only ever show No Response.
+    const rest = fakeRest()
+    let connection: FakeConnection | undefined
+    const discovery = new NaviLinkDiscovery({
+      log: fakeLogger(),
+      rest: rest.rest,
+      createConnection: (options) => {
+        connection = new FakeConnection(options)
+        const original = connection.publish.bind(connection)
+        connection.publish = (topic: string, payload: string): Promise<void> => {
+          const result = original(topic, payload)
+          if (topic.endsWith('status/start')) {
+            queueMicrotask(() => {
+              connection?.deliver(`cmd/1/navilink-${MAC}/res/channelinfo`, waterHeaterInfoFrame)
+            })
+          }
+          return result
+        }
+        return connection.asConnection()
+      },
+    })
+
+    const [found] = await discovery.discover('someone@example.com', 'hunter2')
+
+    expect(found?.family).toBe('NPN')
+    expect(found?.capabilities).toMatchObject({
+      dhw: true,
+      heating: false,
+      heatingSensors: false,
+      recirculation: true,
+    })
+  })
+
+  it('still offers heating sensors on a family the table does not list', async () => {
+    // Nothing is known about an unlisted family, so only a known water heater
+    // has the heating pair withheld.
+    const unlistedFrame = {
+      response: {
+        channelInfo: {
+          channelList: [{ channelNumber: 1, channel: { unitType: 99, temperatureType: 2 } }],
+        },
+      },
+    }
+    let connection: FakeConnection | undefined
+    const discovery = new NaviLinkDiscovery({
+      log: fakeLogger(),
+      rest: fakeRest().rest,
+      createConnection: (options) => {
+        connection = new FakeConnection(options)
+        const original = connection.publish.bind(connection)
+        connection.publish = (topic: string, payload: string): Promise<void> => {
+          const result = original(topic, payload)
+          if (topic.endsWith('status/start')) {
+            queueMicrotask(() => {
+              connection?.deliver(`cmd/1/navilink-${MAC}/res/channelinfo`, unlistedFrame)
+            })
+          }
+          return result
+        }
+        return connection.asConnection()
+      },
+    })
+
+    const [found] = await discovery.discover('someone@example.com', 'hunter2')
+
+    expect(found?.family).toBe('UNKNOWN')
+    expect(found?.capabilities.heatingSensors).toBe(true)
   })
 
   it('carries the appliance name through, so the page is not a list of MACs', async () => {

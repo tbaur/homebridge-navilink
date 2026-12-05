@@ -148,11 +148,17 @@
               "default": false,
               "description": "A contact sensor that opens when the appliance reports an error code, so HomeKit can notify you. The code itself is written to the log."
             },
-            "temperatureSensors": {
-              "title": "Temperature Sensors",
+            "dhwSensors": {
+              "title": "Hot Water Temperature Sensors",
               "type": "boolean",
               "default": false,
-              "description": "Four read-only sensors: hot water in and out, and heating flow and return. Each one disables itself if the appliance turns out not to report it."
+              "description": "Two read-only sensors: hot water in and out. Each one disables itself if the appliance turns out not to report it."
+            },
+            "heatingSensors": {
+              "title": "Heating Temperature Sensors",
+              "type": "boolean",
+              "default": false,
+              "description": "Two read-only sensors: heating flow and return. Only for a boiler or combi; a water heater has no heating loop, so both would show No Response."
             },
             "outdoorSensor": {
               "title": "Outdoor Temperature",

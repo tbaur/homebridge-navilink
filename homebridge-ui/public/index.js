@@ -56,14 +56,36 @@
     { key: 'power', label: 'Power switch' },
     { key: 'recirculation', label: 'Recirculation switch', requires: 'recirculation' },
     { key: 'fault', label: 'Fault sensor' },
-    { key: 'temperatureSensors', label: 'Temperature sensors (flow, return, in, out)' },
+    { key: 'dhwSensors', label: 'Hot water temperature sensors (in, out)' },
+    {
+      key: 'heatingSensors',
+      label: 'Heating temperature sensors (flow, return)',
+      requires: 'heatingSensors',
+    },
     { key: 'outdoorSensor', label: 'Outdoor temperature', requires: 'outdoorSensor' },
   ]
+
+  /**
+   * Tiles an option produces, where that is more than one. Each sensor pair
+   * is one tick and two tiles, and a summary that counted ticks would
+   * understate the result.
+   */
+  const TILES = { dhwSensors: 2, heatingSensors: 2 }
+
+  /**
+   * The key that switched all four probes before the pairs were separate.
+   *
+   * Read for a pair whose own key is absent, as the plugin does, and never
+   * written back: the first push after the page opens replaces it with the
+   * two keys that say the same thing.
+   */
+  const LEGACY_SENSORS = 'temperatureSensors'
 
   /** Why an accessory is unavailable, shown on the disabled checkbox. */
   const UNAVAILABLE = {
     dhw: 'this appliance does not heat domestic hot water',
     heating: 'this appliance has no space-heating loop',
+    heatingSensors: 'this appliance has no space-heating loop',
     recirculation: 'no recirculation pump is fitted',
     outdoorSensor: 'no outdoor sensor is fitted',
   }
@@ -162,6 +184,9 @@
       if (!device || typeof device.id !== 'string') {
         continue
       }
+      const legacySensors = device[LEGACY_SENSORS]
+      const dhwSensors = (device.dhwSensors ?? legacySensors) === true
+      const heatingSensors = (device.heatingSensors ?? legacySensors) === true
       devices.set(device.id, {
         id: device.id,
         name: typeof device.name === 'string' ? device.name : '',
@@ -178,6 +203,10 @@
           dhw: device.dhw !== false,
           heating: device.heating === true,
           recirculation: device.recirculation === true,
+          // Offered until a sign-in says this is a water heater. These are
+          // read-only tiles that report No Response on their own when there is
+          // nothing behind them, and the page cannot know before it asks.
+          heatingSensors: true,
           outdoorSensor: device.outdoorSensor === true,
         },
         known: false,
@@ -189,7 +218,8 @@
         power: device.power === true,
         recirculation: device.recirculation === true,
         fault: device.fault === true,
-        temperatureSensors: device.temperatureSensors === true,
+        dhwSensors,
+        heatingSensors,
         outdoorSensor: device.outdoorSensor === true,
         // Kept so that a later push preserves settings this page does not
         // model. Without it, opening this page and saving would discard them.
@@ -258,6 +288,9 @@
         name: device.name.trim() || DEFAULT_NAME,
         channel: device.channel,
       })
+      // Both pairs are written below, so the old key would only be a second
+      // answer to a question the entry already answers.
+      delete entry[LEGACY_SENSORS]
       for (const accessory of ACCESSORIES) {
         const available = !accessory.requires || device.capabilities[accessory.requires] === true
         entry[accessory.key] = device[accessory.key] === true && available
@@ -481,9 +514,7 @@
         if (entry[accessory.key] !== true) {
           continue
         }
-        // The temperature-sensor option is one tick and four tiles, so a
-        // summary that counted it as one would understate the result by three.
-        tiles += accessory.key === 'temperatureSensors' ? 4 : 1
+        tiles += TILES[accessory.key] ?? 1
       }
     }
     byId('summary').textContent = list.length === 0

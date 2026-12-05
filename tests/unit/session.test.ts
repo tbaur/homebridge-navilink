@@ -40,7 +40,8 @@ const device: ResolvedDevice = {
   power: false,
   recirculation: false,
   fault: false,
-  temperatureSensors: false,
+  dhwSensors: false,
+  heatingSensors: false,
   outdoorSensor: false,
 }
 

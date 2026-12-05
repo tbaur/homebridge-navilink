@@ -106,11 +106,11 @@ export declare function validateConfig(config: unknown): ConfigValidationResult;
  * (`Zone One Hot Water`). Two appliances on one prefix keep the appliance
  * name after it so the tiles stay distinct.
  *
- * The probe accessories are created unconditionally when `temperatureSensors`
- * is on, rather than only for the probes the appliance turns out to report.
- * Whether a probe exists is only knowable from a live status frame, which
- * arrives after accessories are registered, and creating them later would mean
- * an accessory appearing minutes into a session. Each one disables itself on
- * the first observation that shows nothing behind it.
+ * The probe accessories are created unconditionally when `dhwSensors` or
+ * `heatingSensors` is on, rather than only for the probes the appliance turns
+ * out to report. Whether a probe exists is only knowable from a live status
+ * frame, which arrives after accessories are registered, and creating them
+ * later would mean an accessory appearing minutes into a session. Each one
+ * disables itself on the first observation that shows nothing behind it.
  */
 export declare function resolveAccessories(devices: readonly ResolvedDevice[], warnings?: string[], accessoryPrefix?: string): ResolvedAccessory[];

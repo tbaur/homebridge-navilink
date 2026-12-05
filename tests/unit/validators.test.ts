@@ -59,7 +59,8 @@ function resolved(overrides: Partial<ResolvedDevice> = {}): ResolvedDevice {
     power: false,
     recirculation: false,
     fault: false,
-    temperatureSensors: false,
+    dhwSensors: false,
+    heatingSensors: false,
     outdoorSensor: false,
     ...overrides,
   }
@@ -365,7 +366,8 @@ describe('validateConfig', () => {
       power: false,
       recirculation: false,
       fault: false,
-      temperatureSensors: false,
+      dhwSensors: false,
+      heatingSensors: false,
       outdoorSensor: false,
     })
   })
@@ -382,7 +384,8 @@ describe('validateConfig', () => {
         power: true,
         recirculation: true,
         fault: true,
-        temperatureSensors: true,
+        dhwSensors: true,
+        heatingSensors: true,
         outdoorSensor: true,
       })],
     })).devices
@@ -392,9 +395,37 @@ describe('validateConfig', () => {
       power: true,
       recirculation: true,
       fault: true,
-      temperatureSensors: true,
+      dhwSensors: true,
+      heatingSensors: true,
       outdoorSensor: true,
     })
+  })
+
+  it('still reads the one sensor switch from before the pairs were separate', () => {
+    // A configuration written before the split must not lose tiles on upgrade.
+    const [legacy] = validateConfig(config({
+      devices: [device({ temperatureSensors: true })],
+    })).devices
+
+    expect(legacy).toMatchObject({ dhwSensors: true, heatingSensors: true })
+  })
+
+  it('takes the key for a pair over the old switch', () => {
+    // The settings page writes both keys, so a water heater's owner who turns
+    // the heating pair off keeps it off even if the old key is still there.
+    const [chosen] = validateConfig(config({
+      devices: [device({ temperatureSensors: true, heatingSensors: false })],
+    })).devices
+
+    expect(chosen).toMatchObject({ dhwSensors: true, heatingSensors: false })
+  })
+
+  it('takes only true as a choice to turn a sensor pair on', () => {
+    const [garbled] = validateConfig(config({
+      devices: [{ ...device(), dhwSensors: 'yes', temperatureSensors: 1 }],
+    })).devices
+
+    expect(garbled).toMatchObject({ dhwSensors: false, heatingSensors: false })
   })
 
   it('keeps a device whose channel is wrong, on the first channel', () => {
@@ -551,10 +582,32 @@ describe('resolveAccessories', () => {
   it('creates all four probes up front rather than letting one appear mid-session', () => {
     // Which probes exist is only knowable from a live status frame, and an
     // accessory that appears minutes into a session looks like a fault.
-    const probes = resolveAccessories([resolved({ dhw: false, temperatureSensors: true })])
+    const probes = resolveAccessories([
+      resolved({ dhw: false, dhwSensors: true, heatingSensors: true }),
+    ])
 
     expect(probes.map((probe) => probe.kind)).toEqual([
       'dhwOutlet', 'dhwInlet', 'heatSupply', 'heatReturn',
+    ])
+  })
+
+  it('creates only the hot water pair for a water heater', () => {
+    // A water heater has no heating loop, so flow and return could only ever
+    // show No Response.
+    const probes = resolveAccessories([resolved({ dhw: false, dhwSensors: true })])
+
+    expect(probes.map((probe) => `${probe.kind}:${probe.name}`)).toEqual([
+      'dhwOutlet:Boiler Hot Water Out',
+      'dhwInlet:Boiler Hot Water In',
+    ])
+  })
+
+  it('creates only the heating pair when that is all that was asked for', () => {
+    const probes = resolveAccessories([resolved({ dhw: false, heatingSensors: true })])
+
+    expect(probes.map((probe) => `${probe.kind}:${probe.name}`)).toEqual([
+      'heatSupply:Boiler Heating Flow',
+      'heatReturn:Boiler Heating Return',
     ])
   })
 
@@ -581,7 +634,8 @@ describe('resolveAccessories', () => {
   it('keeps a suffixed name inside the HomeKit name budget', () => {
     const [accessory] = resolveAccessories([resolved({
       name: 'B'.repeat(MAX_NAME_LENGTH),
-      temperatureSensors: true,
+      dhwSensors: true,
+      heatingSensors: true,
     })])
 
     expect(accessory.name.length).toBeLessThanOrEqual(MAX_NAME_LENGTH)
@@ -597,7 +651,8 @@ describe('resolveAccessories', () => {
       power: true,
       recirculation: true,
       fault: true,
-      temperatureSensors: true,
+      dhwSensors: true,
+      heatingSensors: true,
       outdoorSensor: true,
     })])
 

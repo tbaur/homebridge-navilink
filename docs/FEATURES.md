@@ -13,7 +13,7 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ **Power switch:** on and off, with switching *off* refused unless `options.allowPowerOff` is on
 - ✅ **Recirculation switch:** starts the on-demand pump, so hot water reaches the tap without running it first. Offered only where a pump is fitted and commissioned. The tile turns itself off when the appliance stops the pump
 - ✅ **Fault sensor:** a contact sensor that opens and logs on an error code, so HomeKit can notify you. The code and sub-code go to the log once per change (`error 12.3`, then `fault cleared`)
-- ✅ **Temperature sensors:** hot water in and out, heating flow and return. Each disables itself if the appliance does not report it
+- ✅ **Temperature sensors:** hot water in and out, and heating flow and return, as two separate choices. The heating pair is not offered on a water heater, which has no heating loop. Each sensor disables itself if the appliance does not report it
 - ✅ **Outdoor temperature sensor,** for an installation with a probe fitted for weather compensation
 - ✅ Appliance family decoded from `unitType`, so capabilities are read from the hardware rather than assumed from the model number
 - ✅ A heating loop is only exposed when the family, the commissioning flag and the installer's setpoint bounds all agree. A water heater that reports placeholder heating fields does not get a thermostat
@@ -79,7 +79,8 @@ Planned, in roughly this order. None of it is committed to a date:
 | `power` | Switch |
 | `recirculation` | Switch |
 | `fault` | ContactSensor, open on an error code |
-| `temperatureSensors` | Four TemperatureSensors: hot water out and in, heating flow and return |
+| `dhwSensors` | Two TemperatureSensors: hot water out and in |
+| `heatingSensors` | Two TemperatureSensors: heating flow and return |
 | `outdoorSensor` | TemperatureSensor |
 
 Tiles are named from the appliance (`Boiler Hot Water`) unless `options.accessoryPrefix` is set (`Zone One Hot Water`). Two appliances on one prefix keep the appliance name in the tile.

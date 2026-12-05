@@ -137,7 +137,13 @@ function discovered(overrides: Record<string, unknown> = {}): Record<string, unk
     family: 'NCB',
     model: 'NCB',
     firmware: '17.0',
-    capabilities: { dhw: true, heating: true, recirculation: false, outdoorSensor: false },
+    capabilities: {
+      dhw: true,
+      heating: true,
+      recirculation: false,
+      heatingSensors: true,
+      outdoorSensor: false,
+    },
     suggested: { dhw: true, fault: true },
     ...overrides,
   }
@@ -328,19 +334,59 @@ describe('opening the page', () => {
 
   it('counts the tiles an appliance will produce, not the ticks', async () => {
     const page = await load({ config: configured })
-    // One tick for temperature sensors makes four tiles, so a count of ticks
-    // would understate the result by three.
     expect(page.byId('summary').textContent).toBe('1 appliance(s), 2 HomeKit accessory(s).')
+  })
+
+  it('counts each sensor pair as two tiles', async () => {
+    const page = await load({
+      config: [{
+        ...configured[0],
+        devices: [{
+          id: 'a1b2c3d4e5f6:1',
+          name: 'Boiler',
+          dhw: true,
+          dhwSensors: true,
+          heatingSensors: true,
+        }],
+      }],
+    })
+    // One tick per pair makes two tiles, so a count of ticks would
+    // understate the result by one for each pair.
+    expect(page.byId('summary').textContent).toBe('1 appliance(s), 5 HomeKit accessory(s).')
+  })
+
+  it('reads the old sensor switch as both pairs and writes the two keys instead', async () => {
+    const page = await load({
+      config: [{
+        ...configured[0],
+        devices: [{ id: 'a1b2c3d4e5f6:1', name: 'Boiler', temperatureSensors: true }],
+      }],
+    })
+    // Opening the page must not take tiles away from a configuration written
+    // before the pairs were separate.
+    expect(page.option('Hot water temperature sensors (in, out)').checked).toBe(true)
+    expect(page.option('Heating temperature sensors (flow, return)').checked).toBe(true)
+    const [saved] = page.savedDevices()
+    expect(saved).toMatchObject({ dhwSensors: true, heatingSensors: true })
+    expect(saved).not.toHaveProperty('temperatureSensors')
   })
 
   it('does not invent fitted hardware for an appliance nothing has described', async () => {
     const page = await load({ config: configured })
-    // Recirculation and an outdoor probe stay off until a sign-in says they
-    // exist. Offering them on a configuration-only card is how a tile that
-    // can never work gets ticked.
+    // Recirculation, an outdoor probe and a heating thermostat stay off until
+    // a sign-in says they exist. Offering them on a configuration-only card is
+    // how a tile that can never work gets ticked.
     const disabled = page.byId('devices').descendants()
       .filter((node) => node.tagName === 'input' && node.disabled)
     expect(disabled).toHaveLength(3)
+  })
+
+  it('offers the heating sensors before a sign-in without claiming there is no loop', async () => {
+    const page = await load({ config: configured })
+    // The page has not asked the appliance yet, so it must not say it has no
+    // heating loop. The sensors are read-only and report No Response on their
+    // own if nothing is there.
+    expect(page.option('Heating temperature sensors (flow, return)').disabled).toBe(false)
   })
 
   it('says so rather than throwing when the configuration cannot be read', async () => {
@@ -421,6 +467,37 @@ describe('signing in', () => {
     const label = page.labels().find((text) => text.startsWith('Recirculation switch'))
     expect(label).toBe('Recirculation switch (no recirculation pump is fitted)')
     expect(page.option(label ?? '').disabled).toBe(true)
+  })
+
+  it('turns the heating pair off on a water heater, even from the old switch', async () => {
+    const request = jest.fn().mockResolvedValue({
+      devices: [discovered({
+        family: 'NPN',
+        model: 'NPN',
+        capabilities: {
+          dhw: true,
+          heating: false,
+          recirculation: true,
+          heatingSensors: false,
+          outdoorSensor: false,
+        },
+      })],
+    })
+    const page = await load({
+      config: [{
+        ...configured[0],
+        devices: [{ id: 'a1b2c3d4e5f6:1', name: 'Boiler', temperatureSensors: true }],
+      }],
+      request,
+    })
+    page.byId('discover').fire('click')
+    await page.settle()
+
+    // A water heater has no heating loop, so flow and return could only ever
+    // show No Response. The hot water pair is real and stays.
+    const label = 'Heating temperature sensors (flow, return) (this appliance has no space-heating loop)'
+    expect(page.option(label).disabled).toBe(true)
+    expect(page.savedDevices()[0]).toMatchObject({ dhwSensors: true, heatingSensors: false })
   })
 
   it('turns off a choice the appliance turns out not to support', async () => {
