@@ -1,6 +1,6 @@
 # Fixtures
 
-Recorded responses from a real installation, with every identifying value replaced. The parser is tested against what the cloud actually sends, not against what the shapes in `docs/PROTOCOL.md` imply.
+Recorded responses from real installations, with every identifying value replaced. The parser is tested against what the cloud actually sends, not against what the shapes in `docs/PROTOCOL.md` imply.
 
 ## What is here
 
@@ -8,8 +8,12 @@ Recorded responses from a real installation, with every identifying value replac
 | --- | --- |
 | `ncb-240e.channelinfo.json` | An NCB-240E (NG) combi, gateway firmware 4352, on a single-appliance account |
 | `ncb-240e.channelstatus.json` | The same appliance, idle: hot water enabled, space heating enabled, nothing firing |
+| `nhw700-199ae.channelinfo.json` | An NHW700-199AE tankless water heater (family NPN, `unitType: 9`), gateway firmware 4352. From a user's redacted bug report |
+| `nhw700-199ae.channelstatus.json` | The same appliance, idle, with hot water at 113 °F out and 92 °F in |
 
-The appliance is worth describing, because several of its readings are only meaningful in context. It has **no recirculation pump** (`onDemandUse` and `recirculationUse` both read `2`) and **no outdoor sensor** (`outdoorTemperature` reads `0`), which is what makes it the right fixture for testing that absent hardware is detected rather than reported as zero. It reports in **Fahrenheit** (`temperatureType: 2`), which is the harder of the two scales to convert for HomeKit.
+The NCB-240E is worth describing, because several of its readings are only meaningful in context. It has **no recirculation pump** (`onDemandUse` and `recirculationUse` both read `2`) and **no outdoor sensor** (`outdoorTemperature` reads `0`), which is what makes it the right fixture for testing that absent hardware is detected rather than reported as zero. It reports in **Fahrenheit** (`temperatureType: 2`), which is the harder of the two scales to convert for HomeKit.
+
+The NHW700-199AE is the counterpart: a water heater with **no heating loop**, which still fills every heating field. Its heating flow and return read `32`, not `0`, and it reports `heatControl: 1`. It has the **recirculation button** (`onDemandUse: 1`) that the NCB-240E lacks. The redacted report kept only the last four digits of the MAC, and `additionalValue`, whose meaning is unknown, is left empty as in the NCB-240E fixtures.
 
 ## The values that were replaced
 

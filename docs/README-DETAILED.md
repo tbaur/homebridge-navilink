@@ -34,12 +34,13 @@ Any Navien appliance that the NaviLink app controls. The cloud interface is the 
 | Verified against | Notes |
 | --- | --- |
 | **NCB-240E (NG)** | Combi: hot water and space heating, firmware 4352 |
+| **NHW700-199AE** | Tankless water heater, family NPN: hot water and the recirculation button, firmware 4352. Reported by a user |
 
 Other families are decoded from the same table the NaviLink app uses and are expected to work, but nobody has confirmed them here:
 
 | Family | Expected |
 | --- | --- |
-| **NPE, NPE2, NPN** | Tankless water heaters. Hot water only; the heating thermostat disables itself |
+| **NPE, NPE2, NPN** | Tankless water heaters. Hot water only; the heating thermostat and the heating flow and return sensors disable themselves |
 | **NCB-H** | Combi with a buffer tank |
 | **NHB** | Boiler. Space heating only |
 | **NFB, NFC** | Boilers with hot water and space heating |
@@ -106,7 +107,7 @@ One tick, four sensors:
 | Heating Flow | `avgSupplyTemp` |
 | Heating Return | `avgReturnTemp` |
 
-Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`). The flow-and-return pair is genuinely useful: the difference between them is how much heat the system is actually delivering.
+Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`). On a water heater (NPE, NPE2, NPN, NVW and their cascades) Heating Flow and Heating Return always do this: the appliance has no heating loop, and the values it sends in those fields are placeholders. The flow-and-return pair is genuinely useful: the difference between them is how much heat the system is actually delivering.
 
 ### Outdoor sensor (`outdoorSensor`)
 
@@ -370,7 +371,7 @@ Look for `platform disabled` in the log. That means the configuration could not 
 Check the gateway shows as connected in the NaviLink app. The plugin cannot see anything the app cannot.
 
 **5. The heating thermostat reports no loop.**
-Look for `no heating loop` in the log. Your appliance reports `heatControl` off, or an empty setpoint range. That is a water heater, or a combi whose heating side was never commissioned. Turn the accessory off in the settings.
+Look for `no heating loop` in the log. Your appliance is a water heater, or it reports `heatControl` off or an empty setpoint range, which is a combi whose heating side was never commissioned. Turn the accessory off in the settings.
 
 **6. The heating thermostat accepts a change and nothing happens.**
 Check the gateway still shows as connected in the NaviLink app, and look at the log around the write. Please open an issue with the surrounding lines if it stays stuck.

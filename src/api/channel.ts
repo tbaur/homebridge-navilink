@@ -96,6 +96,10 @@ export function isFlagOn(value: unknown): boolean {
  * return, so zero is not an operating value, and the alternative is
  * publishing -17.8 °C to HomeKit for a sensor that does not exist. That
  * looks like a fault, and an automation could act on it.
+ *
+ * Zero is not the only placeholder. A Fahrenheit water heater sends 32 for the
+ * heating flow and return it does not have, so those two are decided on the
+ * family instead. See {@link decodeChannel}.
  */
 function isAbsentProbe(raw: unknown): boolean {
   return raw === 0
@@ -243,6 +247,7 @@ export function decodeChannel(input: {
 
   const description = info.raw
   const state = status.raw
+  const family = familyOf(description)
   const unit = firstUnitStatus(state)
   const faulted = firstFaultedUnit(state)
   const temperature = (raw: unknown): number | undefined => (
@@ -251,10 +256,17 @@ export function decodeChannel(input: {
   const probe = (raw: unknown): number | undefined => (
     isAbsentProbe(raw) ? undefined : decodeWireTemperature(raw, scale)
   )
+  // A water heater has no heating loop, so its flow and return fields hold a
+  // placeholder, not a reading. An NPN in Fahrenheit sends 32 for both, not
+  // the 0 that marks an absent probe elsewhere in the same frame. Deciding on
+  // the family catches whatever placeholder a firmware chooses.
+  const loopProbe = (raw: unknown): number | undefined => (
+    hasSpaceHeating(family) ? probe(raw) : undefined
+  )
 
   const observation: ChannelObservation = {
     channelNumber: status.channelNumber,
-    family: familyOf(description),
+    family,
     scale,
     unitCount: clampUnitCount(readInteger(description.unitCount) ?? readInteger(state.unitCount)),
     power: isFlagOn(state.powerStatus),
@@ -287,8 +299,8 @@ export function decodeChannel(input: {
     // show.
     dhwOutlet: probe(state.avgOutletTemp ?? unit?.currentOutletTemp),
     dhwInlet: probe(state.avgInletTemp ?? unit?.currentInletTemp),
-    heatSupply: probe(state.avgSupplyTemp ?? unit?.currentSupplyTemp),
-    heatReturn: probe(state.avgReturnTemp ?? unit?.currentReturnTemp),
+    heatSupply: loopProbe(state.avgSupplyTemp ?? unit?.currentSupplyTemp),
+    heatReturn: loopProbe(state.avgReturnTemp ?? unit?.currentReturnTemp),
     outdoor: probe(state.outdoorTemperature),
   })
 

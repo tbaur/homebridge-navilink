@@ -76,7 +76,7 @@ Accessories appear in the Home app after restart, showing No Response for the fe
 
 ## Supported devices
 
-Any Navien appliance that the NaviLink app controls. Confirmed on an NCB-240E (firmware 4352). Other families are decoded from the same table the app uses. The [device table](docs/README-DETAILED.md#supported-devices) lists what each family is expected to expose.
+Any Navien appliance that the NaviLink app controls. Confirmed on an NCB-240E (firmware 4352), and by a user on an NHW700-199AE water heater. Other families are decoded from the same table the app uses. The [device table](docs/README-DETAILED.md#supported-devices) lists what each family is expected to expose.
 
 ## Not Working?
 

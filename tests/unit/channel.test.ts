@@ -8,6 +8,10 @@
  * objects, so these assertions describe what an NCB-240E actually sends. The
  * appliance behind the fixtures has no recirculation pump and no outdoor
  * sensor, which is what makes it the right one to test absent hardware with.
+ *
+ * The NHW700-199AE fixtures are a tankless water heater (an NPN) that does
+ * have a recirculation button and has no heating loop. It fills the heating
+ * fields with placeholders rather than omitting them.
  */
 
 import {
@@ -23,6 +27,8 @@ import {
 } from '../../src/api/channel'
 import channelInfoFrame from '../fixtures/ncb-240e.channelinfo.json'
 import channelStatusFrame from '../fixtures/ncb-240e.channelstatus.json'
+import waterHeaterInfoFrame from '../fixtures/nhw700-199ae.channelinfo.json'
+import waterHeaterStatusFrame from '../fixtures/nhw700-199ae.channelstatus.json'
 
 const info = parseChannelInfo(channelInfoFrame)[0]!
 const status = parseChannelStatus(channelStatusFrame)!
@@ -311,5 +317,68 @@ describe('decodeChannel', () => {
     }
 
     expect(decodeChannel({ info, status: perUnitOnly })?.dhwOutlet).toBe(91)
+  })
+})
+
+describe('decodeChannel on a tankless water heater', () => {
+  const heaterInfo = parseChannelInfo(waterHeaterInfoFrame)[0]!
+  const heaterStatus = parseChannelStatus(waterHeaterStatusFrame)!
+  const heater = decodeChannel({
+    info: heaterInfo,
+    status: heaterStatus,
+    now: 1_700_000_000_000,
+  })!
+
+  it('decodes the family and scale', () => {
+    expect(heater.family).toBe('NPN')
+    expect(heater.scale).toBe('fahrenheit')
+  })
+
+  it('reads the hot water probes it has', () => {
+    expect(heater.dhwOutlet).toBe(113)
+    expect(heater.dhwInlet).toBe(92)
+  })
+
+  it('reports the heating flow and return it does not have as absent, not as 32', () => {
+    // The frame carries 32 for both, which is 0 °C. Publishing that would put
+    // a frozen heating loop on a HomeKit tile for an appliance with no loop.
+    expect(heaterStatus.raw.avgSupplyTemp).toBe(32)
+    expect(heaterStatus.raw.avgReturnTemp).toBe(32)
+    expect('heatSupply' in heater).toBe(false)
+    expect('heatReturn' in heater).toBe(false)
+  })
+
+  it('ignores the per-unit flow and return as well', () => {
+    const perUnitOnly = {
+      channelNumber: 1,
+      raw: { ...heaterStatus.raw, avgSupplyTemp: undefined, avgReturnTemp: undefined },
+    }
+
+    const decoded = decodeChannel({ info: heaterInfo, status: perUnitOnly })!
+
+    expect(decoded.heatSupply).toBeUndefined()
+    expect(decoded.heatReturn).toBeUndefined()
+  })
+
+  it('offers no heating thermostat, even though heatControl reads on', () => {
+    // This appliance reports `heatControl: 1` with no loop behind it, so the
+    // family is what keeps the thermostat off.
+    expect(isFlagOn(heaterInfo.raw.heatControl)).toBe(true)
+    expect(heater.heatingSupported).toBe(false)
+  })
+
+  it('recognises the recirculation button', () => {
+    expect(heater.recirculationEquipped).toBe(true)
+    expect(heater.recirculationOn).toBe(false)
+  })
+
+  it('reads the hot water setpoint and range', () => {
+    expect(heater.dhwSetpoint).toBe(120)
+    expect(heater.dhwMin).toBe(98)
+    expect(heater.dhwMax).toBe(140)
+  })
+
+  it('reports the absent outdoor sensor as absent', () => {
+    expect('outdoor' in heater).toBe(false)
   })
 })
