@@ -18,6 +18,11 @@
     // from the DOM library is used, and `no-restricted-globals` in the lint
     // config is what keeps the rest of it out.
     "lib": ["ES2022", "DOM"],
+    // Named, not inherited. TypeScript 6 loads no `@types` package unless it
+    // is listed here. The Node types used to arrive only through a dev
+    // dependency's own declarations, and the build broke when an update to
+    // that dependency stopped pulling them in.
+    "types": ["node"],
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
