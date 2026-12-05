@@ -40,7 +40,7 @@ Other families are decoded from the same table the NaviLink app uses and are exp
 
 | Family | Expected |
 | --- | --- |
-| **NPE, NPE2, NPN** | Tankless water heaters. Hot water only; the heating thermostat and the heating flow and return sensors disable themselves |
+| **NPE, NPE2** | Tankless water heaters, like the NPN above. Hot water only; the heating thermostat and the heating flow and return sensors disable themselves |
 | **NCB-H** | Combi with a buffer tank |
 | **NHB** | Boiler. Space heating only |
 | **NFB, NFC** | Boilers with hot water and space heating |
@@ -107,7 +107,7 @@ One tick, four sensors:
 | Heating Flow | `avgSupplyTemp` |
 | Heating Return | `avgReturnTemp` |
 
-Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`). On a water heater (NPE, NPE2, NPN, NVW and their cascades) Heating Flow and Heating Return always do this: the appliance has no heating loop, and the values it sends in those fields are placeholders. The flow-and-return pair is genuinely useful: the difference between them is how much heat the system is actually delivering.
+Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`). On a water heater (NPE, NPE2, NPN, NVW and their cascades) Heating Flow and Heating Return always do this, and the log says `no heating loop on a water heater`: the appliance has no heating loop, and the values it sends in those fields are placeholders. The flow-and-return pair is genuinely useful: the difference between them is how much heat the system is actually delivering.
 
 ### Outdoor sensor (`outdoorSensor`)
 

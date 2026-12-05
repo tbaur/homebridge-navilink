@@ -318,6 +318,22 @@ describe('a temperature probe', () => {
     expect(warned).toHaveLength(1)
   })
 
+  it('says a water heater has no heating loop rather than calling the probe missing', () => {
+    const heater = observation({ family: 'NPN', heatSupply: undefined })
+    const { built, accessory } = build('heatSupply', { observation: heater })
+    accessory.applyObservation(heater, 'startup')
+    expect(built.log.calls.some((line) => line.includes('no heating loop on a water heater')))
+      .toBe(true)
+    expect(built.log.calls.some((line) => line.includes('no flow temp'))).toBe(false)
+  })
+
+  it('still calls a missing flow probe missing on a combi', () => {
+    const combi = observation({ heatSupply: undefined })
+    const { built, accessory } = build('heatSupply', { observation: combi })
+    accessory.applyObservation(combi, 'startup')
+    expect(built.log.calls.some((line) => line.includes('no flow temp'))).toBe(true)
+  })
+
   it('comes back to life if the probe starts reporting', () => {
     const { built, accessory } = build('outdoor')
     accessory.applyObservation(observation(), 'startup')

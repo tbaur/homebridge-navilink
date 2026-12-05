@@ -63,6 +63,14 @@ export declare function hasDomesticHotWater(family: ApplianceFamily): boolean;
 /** True when this family heats a space-heating loop. */
 export declare function hasSpaceHeating(family: ApplianceFamily): boolean;
 /**
+ * True for a family known to heat hot water and nothing else.
+ *
+ * A water heater has no heating loop, so the flow and return fields in its
+ * frames are placeholders. `UNKNOWN` is not one: nothing is known about an
+ * appliance the table does not list, so what it reports is passed through.
+ */
+export declare function isWaterHeater(family: ApplianceFamily): boolean;
+/**
  * True when this particular appliance has a space-heating loop worth
  * exposing.
  *

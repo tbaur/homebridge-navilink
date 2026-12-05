@@ -21,6 +21,7 @@ import {
   hasDomesticHotWater,
   hasSpaceHeating,
   isFlagOn,
+  isWaterHeater,
   parseChannelInfo,
   parseChannelStatus,
   scaleOf,
@@ -380,5 +381,32 @@ describe('decodeChannel on a tankless water heater', () => {
 
   it('reports the absent outdoor sensor as absent', () => {
     expect('outdoor' in heater).toBe(false)
+  })
+})
+
+describe('decodeChannel on a family the table does not list', () => {
+  it('still reads heating flow and return', () => {
+    // Nothing is known about an unlisted family, so its probes are passed
+    // through as before rather than hidden as if it were a water heater.
+    const unlisted = decodeChannel({
+      info: { ...info, raw: { ...info.raw, unitType: 99 } },
+      status,
+      now: 1_700_000_000_000,
+    })!
+
+    expect(unlisted.family).toBe('UNKNOWN')
+    expect(unlisted.heatSupply).toBe(95)
+    expect(unlisted.heatReturn).toBe(97)
+  })
+})
+
+describe('isWaterHeater', () => {
+  it('is true only for families that heat hot water and have no loop', () => {
+    expect(isWaterHeater('NPN')).toBe(true)
+    expect(isWaterHeater('CAS_NPE2')).toBe(true)
+    expect(isWaterHeater('NVW')).toBe(true)
+    expect(isWaterHeater('NCB')).toBe(false)
+    expect(isWaterHeater('NHB')).toBe(false)
+    expect(isWaterHeater('UNKNOWN')).toBe(false)
   })
 })

@@ -28,6 +28,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProbeAccessory = void 0;
+const channel_1 = require("../api/channel");
 const utils_1 = require("../utils");
 const base_accessory_1 = require("./base-accessory");
 /** Which observation field each probe accessory reports. */
@@ -91,17 +92,23 @@ class ProbeAccessory extends base_accessory_1.BaseAccessory {
         this.publish(this.service, Characteristic.StatusActive, native !== undefined);
         if (native === undefined) {
             // `readCelsius` refuses while the probe reports nothing: No Response.
-            this.warnAbsent();
+            this.warnAbsent(observation);
             return;
         }
         this.publish(this.service, Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(native, observation.scale));
     }
-    warnAbsent() {
+    warnAbsent(observation) {
         if (this.hasWarnedAbsent) {
             return;
         }
         this.hasWarnedAbsent = true;
-        this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: ${ABSENCE_HINT[this.kind]}`);
+        // On a water heater the heating pair is absent by design, not because a
+        // probe failed, and the log should not read like a fault.
+        const isLoopProbe = this.kind === 'heatSupply' || this.kind === 'heatReturn';
+        const hint = isLoopProbe && (0, channel_1.isWaterHeater)(observation.family)
+            ? 'no heating loop on a water heater'
+            : ABSENCE_HINT[this.kind];
+        this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: ${hint}`);
     }
 }
 exports.ProbeAccessory = ProbeAccessory;

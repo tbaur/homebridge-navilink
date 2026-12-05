@@ -32,6 +32,7 @@ exports.familyOf = familyOf;
 exports.formatFamily = formatFamily;
 exports.hasDomesticHotWater = hasDomesticHotWater;
 exports.hasSpaceHeating = hasSpaceHeating;
+exports.isWaterHeater = isWaterHeater;
 exports.hasUsableHeatingLoop = hasUsableHeatingLoop;
 exports.decodeChannel = decodeChannel;
 exports.unitCountOf = unitCountOf;
@@ -99,8 +100,8 @@ function isFlagOn(value) {
  * looks like a fault, and an automation could act on it.
  *
  * Zero is not the only placeholder. A Fahrenheit water heater sends 32 for the
- * heating flow and return it does not have, so those two are decided on the
- * family instead. See {@link decodeChannel}.
+ * heating flow and return it does not have, so on a water heater those two
+ * are dropped whatever they say. See {@link decodeChannel}.
  */
 function isAbsentProbe(raw) {
     return raw === 0;
@@ -178,6 +179,16 @@ function hasSpaceHeating(family) {
     return SPACE_HEAT_FAMILIES.has(family);
 }
 /**
+ * True for a family known to heat hot water and nothing else.
+ *
+ * A water heater has no heating loop, so the flow and return fields in its
+ * frames are placeholders. `UNKNOWN` is not one: nothing is known about an
+ * appliance the table does not list, so what it reports is passed through.
+ */
+function isWaterHeater(family) {
+    return hasDomesticHotWater(family) && !hasSpaceHeating(family);
+}
+/**
  * True when this particular appliance has a space-heating loop worth
  * exposing.
  *
@@ -228,8 +239,9 @@ function decodeChannel(input) {
     // A water heater has no heating loop, so its flow and return fields hold a
     // placeholder, not a reading. An NPN in Fahrenheit sends 32 for both, not
     // the 0 that marks an absent probe elsewhere in the same frame. Deciding on
-    // the family catches whatever placeholder a firmware chooses.
-    const loopProbe = (raw) => (hasSpaceHeating(family) ? probe(raw) : undefined);
+    // the family catches whatever placeholder a firmware chooses. A family the
+    // table does not list is read as before.
+    const loopProbe = (raw) => (isWaterHeater(family) ? undefined : probe(raw));
     const observation = {
         channelNumber: status.channelNumber,
         family,

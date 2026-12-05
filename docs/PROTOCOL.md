@@ -156,7 +156,7 @@ Zero is not the only placeholder. See the next section for the heating flow and 
 
 An NPE-2 answers the same frames as a combi and reports `setupHeatTempMin` and `setupHeatTempMax` **both as 32**. That is not a one-degree range, it is "there is nothing here".
 
-An NPN (an NHW700-199AE, in Fahrenheit) does the same, and also sends **32 for `avgSupplyTemp` and `avgReturnTemp`** and for the per-unit `currentSupplyTemp` and `currentReturnTemp`. In the same frame it sends `0` for the outdoor probe it does not have, so the placeholder differs from field to field. The plugin therefore reads heating flow and return only on a family that can heat a loop, and does not try to recognise the placeholder value. The same NPN reports `heatControl: 1`, so that flag alone does not show that a heating loop exists.
+An NPN (an NHW700-199AE, in Fahrenheit) does the same, and also sends **32 for `avgSupplyTemp` and `avgReturnTemp`** and for the per-unit `currentSupplyTemp` and `currentReturnTemp`. In the same frame it sends `0` for the outdoor probe it does not have, so the placeholder differs from field to field. The plugin therefore drops heating flow and return on a family known to be a water heater, and does not try to recognise the placeholder value. A family the table does not list is read as before. The same NPN reports `heatControl: 1`, so that flag alone does not show that a heating loop exists.
 
 So the plugin requires three things to agree before it exposes a heating thermostat: the family can heat a loop, `heatControl` is on, and the installer's bounds describe a real range. Any one of those alone would put a working-looking thermostat on an appliance with no radiators attached to it.
 

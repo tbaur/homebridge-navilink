@@ -28,6 +28,7 @@
 
 import type { Service } from 'homebridge'
 
+import { isWaterHeater } from '../api/channel'
 import type { ChannelObservation, ProbeKind, RefreshReason } from '../types'
 import { forLog, nativeToCelsius } from '../utils'
 import { BaseAccessory } from './base-accessory'
@@ -110,7 +111,7 @@ export class ProbeAccessory extends BaseAccessory {
     this.publish(this.service, Characteristic.StatusActive, native !== undefined)
     if (native === undefined) {
       // `readCelsius` refuses while the probe reports nothing: No Response.
-      this.warnAbsent()
+      this.warnAbsent(observation)
       return
     }
     this.publish(
@@ -120,11 +121,17 @@ export class ProbeAccessory extends BaseAccessory {
     )
   }
 
-  private warnAbsent(): void {
+  private warnAbsent(observation: ChannelObservation): void {
     if (this.hasWarnedAbsent) {
       return
     }
     this.hasWarnedAbsent = true
-    this.host.log.warn(`${forLog(this.displayName)}: ${ABSENCE_HINT[this.kind]}`)
+    // On a water heater the heating pair is absent by design, not because a
+    // probe failed, and the log should not read like a fault.
+    const isLoopProbe = this.kind === 'heatSupply' || this.kind === 'heatReturn'
+    const hint = isLoopProbe && isWaterHeater(observation.family)
+      ? 'no heating loop on a water heater'
+      : ABSENCE_HINT[this.kind]
+    this.host.log.warn(`${forLog(this.displayName)}: ${hint}`)
   }
 }
