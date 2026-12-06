@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/tbaur/homebridge-navilink/compare/v1.2.3...v1.2.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* stop the thermostat mode flicking back after an Off or Heat press ([#75](https://github.com/tbaur/homebridge-navilink/issues/75)) ([d98e07c](https://github.com/tbaur/homebridge-navilink/commit/d98e07c562b8a668c4699ce018a4f49fa9b9faac))
+
 ## [1.2.3](https://github.com/tbaur/homebridge-navilink/compare/v1.2.2...v1.2.3) (2026-12-06)
 
 
