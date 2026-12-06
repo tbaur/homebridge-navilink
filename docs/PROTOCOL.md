@@ -150,7 +150,7 @@ A Celsius appliance therefore has twice the resolution of a Fahrenheit one. Home
 
 This is a heuristic and it is wrong for an installation that really is at 0 °F. That trade is deliberate: a missing sensor is common and a reading of exactly zero is rare.
 
-Zero is not the only placeholder. See the next section for the heating flow and return on a water heater.
+Zero is not the only placeholder. In the four water probes (hot water out and in, heating flow and return), a reading of exactly 0 °C also means no reading: wire value 32 on a Fahrenheit appliance. An NHW700-199AE's hot water tiles showed 32 °F for a few seconds after a recirculation press, which points to a frame carrying 32 there. That frame has not been captured yet. Water at 0 °C is ice, so a working appliance never reports it there. The outdoor probe is not included, because 0 °C outdoors is weather. A water probe that was reporting keeps its last reading through such a frame, for as long as a live reading would count as current. See the next section for the heating flow and return on a water heater.
 
 ### A water heater fills in the heating fields anyway
 

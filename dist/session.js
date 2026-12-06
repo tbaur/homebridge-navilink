@@ -55,6 +55,8 @@ class NaviLinkSession {
     now;
     gateways = new Map();
     observations = new Map();
+    /** Each device's last real water probe readings. See {@link keepWaterReadings}. */
+    lastWaterReadings = new Map();
     observationListeners = [];
     unreachableListeners = [];
     staleListeners = [];
@@ -756,11 +758,48 @@ class NaviLinkSession {
         const reason = this.observations.has(deviceId)
             ? (this.pollInFlight ? 'poll' : 'push')
             : 'startup';
+        const kept = this.keepWaterReadings(deviceId, observation);
+        this.log.debug(describeStatusFrame({
+            name: this.nameFor(gateway.listed.macAddress, status.channelNumber),
+            reason,
+            observation,
+            kept: kept.map((probe) => ({ probe, sent: (0, channel_1.waterProbeWireValue)(status.raw, probe) })),
+        }));
         this.observations.set(deviceId, observation);
         if (reason === 'push') {
             this.options.metrics?.push();
         }
         this.emit(deviceId, observation, reason);
+    }
+    /**
+     * Carry a water probe's last real reading through a frame that has none.
+     *
+     * A frame can arrive with a placeholder where a probe that was reporting a
+     * moment ago should be. An NHW700-199AE's hot water tiles showed 32 °F for
+     * a few seconds after a recirculation press, which points to one. Taken at
+     * its word, that frame takes a working probe away for a few seconds. So a
+     * gap keeps the last real reading, for as long as a live observation would
+     * count as current. A probe that has really stopped reporting goes absent
+     * once that window passes. Returns the probes kept.
+     */
+    keepWaterReadings(deviceId, observation) {
+        const last = this.lastWaterReadings.get(deviceId) ?? {};
+        const maxAgeMs = (0, settings_1.maxObservationAgeMs)(this.options.statusIntervalSec);
+        const kept = [];
+        for (const probe of channel_1.WATER_PROBES) {
+            const value = observation[probe];
+            if (value !== undefined) {
+                last[probe] = { value, at: observation.observedAt };
+                continue;
+            }
+            const earlier = last[probe];
+            if (earlier !== undefined && observation.observedAt - earlier.at <= maxAgeMs) {
+                observation[probe] = earlier.value;
+                kept.push(probe);
+            }
+        }
+        this.lastWaterReadings.set(deviceId, last);
+        return kept;
     }
     emit(deviceId, observation, reason) {
         for (const listener of this.observationListeners) {
@@ -910,3 +949,32 @@ class NaviLinkSession {
     }
 }
 exports.NaviLinkSession = NaviLinkSession;
+/** What the debug line calls each water probe. */
+const WATER_PROBE_LABEL = {
+    dhwOutlet: 'out',
+    dhwInlet: 'in',
+    heatSupply: 'flow',
+    heatReturn: 'return',
+};
+/**
+ * One debug line per status frame, so a report can say what the appliance sent.
+ *
+ * Decoded values only, in the appliance's own scale, with no identifier in
+ * them. A probe carried over from an earlier frame says so, with the wire
+ * value this frame sent in its place.
+ */
+function describeStatusFrame(input) {
+    const { name, reason, observation, kept } = input;
+    const temperature = (value) => (value === undefined ? '-' : (0, utils_1.formatNative)(value, observation.scale));
+    const parts = [
+        `power ${observation.power ? 'on' : 'off'}`,
+        ...(observation.recirculationEquipped
+            ? [`recirculation ${observation.recirculationOn ? 'on' : 'off'}`]
+            : []),
+        `setpoint ${temperature(observation.dhwSetpoint)}`,
+        ...channel_1.WATER_PROBES.map((probe) => `${WATER_PROBE_LABEL[probe]} ${temperature(observation[probe])}`),
+    ];
+    const carried = kept.map(({ probe, sent }) => (`${WATER_PROBE_LABEL[probe]} (frame sent ${typeof sent === 'number' ? String(sent) : 'nothing'})`));
+    const note = carried.length === 0 ? '' : `; kept earlier ${carried.join(', ')}`;
+    return `${name}: status ${reason}: ${parts.join(', ')}${note}`;
+}

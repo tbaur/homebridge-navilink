@@ -91,6 +91,8 @@ export declare class NaviLinkSession {
     private readonly now;
     private readonly gateways;
     private readonly observations;
+    /** Each device's last real water probe readings. See {@link keepWaterReadings}. */
+    private readonly lastWaterReadings;
     private readonly observationListeners;
     private readonly unreachableListeners;
     private readonly staleListeners;
@@ -276,6 +278,18 @@ export declare class NaviLinkSession {
     private handleControlFailure;
     private handleChannelInfo;
     private handleChannelStatus;
+    /**
+     * Carry a water probe's last real reading through a frame that has none.
+     *
+     * A frame can arrive with a placeholder where a probe that was reporting a
+     * moment ago should be. An NHW700-199AE's hot water tiles showed 32 °F for
+     * a few seconds after a recirculation press, which points to one. Taken at
+     * its word, that frame takes a working probe away for a few seconds. So a
+     * gap keeps the last real reading, for as long as a live observation would
+     * count as current. A probe that has really stopped reporting goes absent
+     * once that window passes. Returns the probes kept.
+     */
+    private keepWaterReadings;
     private emit;
     private notifyUnreachable;
     private scheduleStatusPolling;

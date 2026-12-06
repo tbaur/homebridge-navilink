@@ -105,6 +105,49 @@ function isAbsentProbe(raw: unknown): boolean {
   return raw === 0
 }
 
+/** The four probes in the water: hot water out and in, heating flow and return. */
+export const WATER_PROBES = ['dhwOutlet', 'dhwInlet', 'heatSupply', 'heatReturn'] as const
+
+/** @see WATER_PROBES */
+export type WaterProbe = (typeof WATER_PROBES)[number]
+
+/**
+ * Where each water probe is read from: the channel average, else the first
+ * unit's own reading. On a single appliance they are the same number; on a
+ * cascade the average describes what the installation is doing, which is
+ * what a tile should show.
+ */
+const WATER_PROBE_FIELDS: Readonly<Record<WaterProbe, readonly [string, string]>> = {
+  dhwOutlet: ['avgOutletTemp', 'currentOutletTemp'],
+  dhwInlet: ['avgInletTemp', 'currentInletTemp'],
+  heatSupply: ['avgSupplyTemp', 'currentSupplyTemp'],
+  heatReturn: ['avgReturnTemp', 'currentReturnTemp'],
+}
+
+/** The wire value a water probe is decoded from, exactly as the frame sent it. */
+export function waterProbeWireValue(
+  state: Readonly<Record<string, unknown>>,
+  probe: WaterProbe,
+): unknown {
+  const [average, perUnit] = WATER_PROBE_FIELDS[probe]
+  return state[average] ?? firstUnitStatus(state)?.[perUnit]
+}
+
+/**
+ * True for a water probe reading of exactly 0 °C.
+ *
+ * Water at 0 °C is ice. A working appliance never reports it at its outlet,
+ * its inlet or on its loop, so 0 °C there is a placeholder, not a reading. On
+ * a Fahrenheit appliance that is wire value 32: the NHW700-199AE sends 32 in
+ * the heating fields it does not have, and its hot water tiles showed 32 °F
+ * for a few seconds after a recirculation press. On a Celsius appliance it is
+ * wire value 0, which {@link isAbsentProbe} already catches. Never applied to
+ * the outdoor probe: 0 °C outdoors is weather.
+ */
+function isFreezingPlaceholder(raw: unknown, scale: TemperatureScale): boolean {
+  return raw === (scale === 'fahrenheit' ? 32 : 0)
+}
+
 /** A `channelinfo` frame's per-channel description. */
 export interface ChannelInfo {
   channelNumber: number
@@ -267,13 +310,17 @@ export function decodeChannel(input: {
   const probe = (raw: unknown): number | undefined => (
     isAbsentProbe(raw) ? undefined : decodeWireTemperature(raw, scale)
   )
+  const waterProbe = (key: WaterProbe): number | undefined => {
+    const raw = waterProbeWireValue(state, key)
+    return isFreezingPlaceholder(raw, scale) ? undefined : probe(raw)
+  }
   // A water heater has no heating loop, so its flow and return fields hold a
   // placeholder, not a reading. An NPN in Fahrenheit sends 32 for both, not
   // the 0 that marks an absent probe elsewhere in the same frame. Deciding on
   // the family catches whatever placeholder a firmware chooses. A family the
   // table does not list is read as before.
-  const loopProbe = (raw: unknown): number | undefined => (
-    isWaterHeater(family) ? undefined : probe(raw)
+  const loopProbe = (key: WaterProbe): number | undefined => (
+    isWaterHeater(family) ? undefined : waterProbe(key)
   )
 
   const observation: ChannelObservation = {
@@ -305,14 +352,10 @@ export function decodeChannel(input: {
     heatSetpoint: temperature(state.heatSettingTemp),
     heatMin: temperature(description.setupHeatTempMin),
     heatMax: temperature(description.setupHeatTempMax),
-    // The averages rather than the per-unit readings. On a single appliance
-    // they are the same number; on a cascade the average is the one that
-    // describes what the installation is doing, which is what a tile should
-    // show.
-    dhwOutlet: probe(state.avgOutletTemp ?? unit?.currentOutletTemp),
-    dhwInlet: probe(state.avgInletTemp ?? unit?.currentInletTemp),
-    heatSupply: loopProbe(state.avgSupplyTemp ?? unit?.currentSupplyTemp),
-    heatReturn: loopProbe(state.avgReturnTemp ?? unit?.currentReturnTemp),
+    dhwOutlet: waterProbe('dhwOutlet'),
+    dhwInlet: waterProbe('dhwInlet'),
+    heatSupply: loopProbe('heatSupply'),
+    heatReturn: loopProbe('heatReturn'),
     outdoor: probe(state.outdoorTemperature),
   })
 

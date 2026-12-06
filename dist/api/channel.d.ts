@@ -26,6 +26,12 @@ import type { ApplianceFamily, ChannelObservation } from '../types';
 import { type TemperatureScale } from '../utils/temperature';
 /** True for a flag field the appliance set to its "on" value. */
 export declare function isFlagOn(value: unknown): boolean;
+/** The four probes in the water: hot water out and in, heating flow and return. */
+export declare const WATER_PROBES: readonly ["dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
+/** @see WATER_PROBES */
+export type WaterProbe = (typeof WATER_PROBES)[number];
+/** The wire value a water probe is decoded from, exactly as the frame sent it. */
+export declare function waterProbeWireValue(state: Readonly<Record<string, unknown>>, probe: WaterProbe): unknown;
 /** A `channelinfo` frame's per-channel description. */
 export interface ChannelInfo {
     channelNumber: number;

@@ -43,7 +43,10 @@ import {
   parseChannelInfo,
   parseChannelStatus,
   unitCountOf,
+  WATER_PROBES,
+  waterProbeWireValue,
   type ChannelInfo,
+  type WaterProbe,
 } from './api/channel'
 import { makeDeviceId, parseDeviceId } from './api/identity'
 import { openIotConnection } from './api/iot-connection'
@@ -96,6 +99,7 @@ import {
   ControlRejectedError,
   describeError,
   forLog,
+  formatNative,
   GatewayNotFoundError,
   interruptibleSleep,
   labelAppliance,
@@ -178,6 +182,12 @@ export class NaviLinkSession {
   private readonly gateways = new Map<string, GatewayState>()
 
   private readonly observations = new Map<string, ChannelObservation>()
+
+  /** Each device's last real water probe readings. See {@link keepWaterReadings}. */
+  private readonly lastWaterReadings = new Map<
+    string,
+    Partial<Record<WaterProbe, { value: number; at: number }>>
+  >()
 
   private readonly observationListeners: ObservationListener[] = []
 
@@ -960,11 +970,49 @@ export class NaviLinkSession {
     const reason: RefreshReason = this.observations.has(deviceId)
       ? (this.pollInFlight ? 'poll' : 'push')
       : 'startup'
+    const kept = this.keepWaterReadings(deviceId, observation)
+    this.log.debug(describeStatusFrame({
+      name: this.nameFor(gateway.listed.macAddress, status.channelNumber),
+      reason,
+      observation,
+      kept: kept.map((probe) => ({ probe, sent: waterProbeWireValue(status.raw, probe) })),
+    }))
     this.observations.set(deviceId, observation)
     if (reason === 'push') {
       this.options.metrics?.push()
     }
     this.emit(deviceId, observation, reason)
+  }
+
+  /**
+   * Carry a water probe's last real reading through a frame that has none.
+   *
+   * A frame can arrive with a placeholder where a probe that was reporting a
+   * moment ago should be. An NHW700-199AE's hot water tiles showed 32 °F for
+   * a few seconds after a recirculation press, which points to one. Taken at
+   * its word, that frame takes a working probe away for a few seconds. So a
+   * gap keeps the last real reading, for as long as a live observation would
+   * count as current. A probe that has really stopped reporting goes absent
+   * once that window passes. Returns the probes kept.
+   */
+  private keepWaterReadings(deviceId: string, observation: ChannelObservation): WaterProbe[] {
+    const last = this.lastWaterReadings.get(deviceId) ?? {}
+    const maxAgeMs = maxObservationAgeMs(this.options.statusIntervalSec)
+    const kept: WaterProbe[] = []
+    for (const probe of WATER_PROBES) {
+      const value = observation[probe]
+      if (value !== undefined) {
+        last[probe] = { value, at: observation.observedAt }
+        continue
+      }
+      const earlier = last[probe]
+      if (earlier !== undefined && observation.observedAt - earlier.at <= maxAgeMs) {
+        observation[probe] = earlier.value
+        kept.push(probe)
+      }
+    }
+    this.lastWaterReadings.set(deviceId, last)
+    return kept
   }
 
   private emit(deviceId: string, observation: ChannelObservation, reason: RefreshReason): void {
@@ -1123,4 +1171,44 @@ export class NaviLinkSession {
       this.refreshTimer = undefined
     }
   }
+}
+
+/** What the debug line calls each water probe. */
+const WATER_PROBE_LABEL: Readonly<Record<WaterProbe, string>> = {
+  dhwOutlet: 'out',
+  dhwInlet: 'in',
+  heatSupply: 'flow',
+  heatReturn: 'return',
+}
+
+/**
+ * One debug line per status frame, so a report can say what the appliance sent.
+ *
+ * Decoded values only, in the appliance's own scale, with no identifier in
+ * them. A probe carried over from an earlier frame says so, with the wire
+ * value this frame sent in its place.
+ */
+function describeStatusFrame(input: {
+  name: string
+  reason: RefreshReason
+  observation: ChannelObservation
+  kept: readonly { probe: WaterProbe; sent: unknown }[]
+}): string {
+  const { name, reason, observation, kept } = input
+  const temperature = (value: number | undefined): string => (
+    value === undefined ? '-' : formatNative(value, observation.scale)
+  )
+  const parts = [
+    `power ${observation.power ? 'on' : 'off'}`,
+    ...(observation.recirculationEquipped
+      ? [`recirculation ${observation.recirculationOn ? 'on' : 'off'}`]
+      : []),
+    `setpoint ${temperature(observation.dhwSetpoint)}`,
+    ...WATER_PROBES.map((probe) => `${WATER_PROBE_LABEL[probe]} ${temperature(observation[probe])}`),
+  ]
+  const carried = kept.map(({ probe, sent }) => (
+    `${WATER_PROBE_LABEL[probe]} (frame sent ${typeof sent === 'number' ? String(sent) : 'nothing'})`
+  ))
+  const note = carried.length === 0 ? '' : `; kept earlier ${carried.join(', ')}`
+  return `${name}: status ${reason}: ${parts.join(', ')}${note}`
 }

@@ -27,6 +27,7 @@ import {
   tokens,
   type FakeRest,
 } from '../helpers/cloud'
+import channelStatusFrame from '../fixtures/ncb-240e.channelstatus.json'
 import { fakeLogger } from '../helpers/hap'
 
 const NOW = 1_700_000_000_000
@@ -275,6 +276,61 @@ describe('a rejected credential', () => {
     expect(built.session.health().mqttState).not.toBe('auth-failed')
     expect(built.authentication).not.toContain('rejected')
     expect(built.unreachable).toHaveLength(1)
+    await built.session.stop()
+  })
+})
+
+/** Response fields that replace some of the recorded status frame's channel fields. */
+function statusChannel(channel: Record<string, unknown>): Record<string, unknown> {
+  const recorded = channelStatusFrame.response.channelStatus
+  return { channelStatus: { ...recorded, channel: { ...recorded.channel, ...channel } } }
+}
+
+describe('a status frame without a water reading', () => {
+  it('keeps the last real hot water readings through a frame that sends 32 for them', async () => {
+    // What an NHW700-199AE's hot water tiles pointed to right after a
+    // recirculation press. Taken at its word, such a frame takes two working
+    // probes away for a few seconds.
+    const built = await started()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    built.connection.deliverChannelStatus(statusChannel({ avgOutletTemp: 32, avgInletTemp: 32 }))
+    await drain()
+
+    expect(built.observed).toHaveLength(2)
+    expect(built.observed[1]?.observation.dhwOutlet).toBe(88)
+    expect(built.observed[1]?.observation.dhwInlet).toBe(84)
+    await built.session.stop()
+  })
+
+  it('lets a probe go absent once its last reading is too old to count as current', async () => {
+    // A probe that has really stopped reporting must not show its last value
+    // for ever. The window is the one a live observation gets.
+    const built = await started({ statusIntervalSec: 60 })
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+    built.setNow(NOW + 3 * 60 * 1_000 + 1)
+    built.connection.deliverChannelStatus(statusChannel({ avgOutletTemp: 0, currentOutletTemp: 0 }))
+    await drain()
+
+    expect(built.observed[1]?.observation.dhwOutlet).toBeUndefined()
+    await built.session.stop()
+  })
+
+  it('logs each status frame at debug, with what it kept and what the frame sent instead', async () => {
+    const built = await started()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    built.connection.deliverChannelStatus(statusChannel({ avgInletTemp: 32 }))
+    await drain()
+
+    const lines = built.log.calls.filter((line) => line.includes(': status '))
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('status startup: power on')
+    expect(lines[0]).toContain('out 88°F, in 84°F')
+    expect(lines[1]).toContain('status push')
+    expect(lines[1]).toContain('; kept earlier in (frame sent 32)')
     await built.session.stop()
   })
 })

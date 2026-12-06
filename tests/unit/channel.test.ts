@@ -410,3 +410,45 @@ describe('isWaterHeater', () => {
     expect(isWaterHeater('UNKNOWN')).toBe(false)
   })
 })
+
+describe('decodeChannel on a water probe reading 0 °C', () => {
+  /** The NCB-240E's status frame with some channel fields replaced. */
+  function decodeWith(
+    channel: Record<string, unknown>,
+    description: Record<string, unknown> = {},
+  ): ReturnType<typeof decodeChannel> {
+    return decodeChannel({
+      info: { ...info, raw: { ...info.raw, ...description } },
+      status: { ...status, raw: { ...status.raw, ...channel } },
+      now: 1_700_000_000_000,
+    })
+  }
+
+  it('treats 32 in a hot water probe on a Fahrenheit appliance as no reading', () => {
+    // Water at 0 °C is ice. The NHW700-199AE's hot water tiles showed 32 °F
+    // for a few seconds after a recirculation press.
+    const decoded = decodeWith({ avgOutletTemp: 32, avgInletTemp: 32 })!
+
+    expect(decoded.dhwOutlet).toBeUndefined()
+    expect(decoded.dhwInlet).toBeUndefined()
+  })
+
+  it('treats 32 in a heating probe the same way', () => {
+    const decoded = decodeWith({ avgSupplyTemp: 32, avgReturnTemp: 32 })!
+
+    expect(decoded.heatSupply).toBeUndefined()
+    expect(decoded.heatReturn).toBeUndefined()
+  })
+
+  it('keeps a reading one degree above freezing', () => {
+    expect(decodeWith({ avgInletTemp: 33 })?.dhwInlet).toBe(33)
+  })
+
+  it('reads 32 °F from the outdoor probe as weather, not a placeholder', () => {
+    expect(decodeWith({ outdoorTemperature: 32 })?.outdoor).toBe(32)
+  })
+
+  it('keeps wire value 32 on a Celsius appliance, where it means 16 °C', () => {
+    expect(decodeWith({ avgInletTemp: 32 }, { temperatureType: 1 })?.dhwInlet).toBe(16)
+  })
+})
