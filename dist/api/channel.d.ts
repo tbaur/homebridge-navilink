@@ -30,8 +30,15 @@ export declare function isFlagOn(value: unknown): boolean;
 export declare const WATER_PROBES: readonly ["dhwOutlet", "dhwInlet", "heatSupply", "heatReturn"];
 /** @see WATER_PROBES */
 export type WaterProbe = (typeof WATER_PROBES)[number];
-/** The wire value a water probe is decoded from, exactly as the frame sent it. */
-export declare function waterProbeWireValue(state: Readonly<Record<string, unknown>>, probe: WaterProbe): unknown;
+/** What a frame sent for one water probe, exactly as it sent it. */
+export interface WaterProbeWire {
+    /** The channel average. */
+    average: unknown;
+    /** The first unit's own reading. */
+    unit: unknown;
+}
+/** The wire values a water probe is decoded from. */
+export declare function waterProbeWireValues(state: Readonly<Record<string, unknown>>, probe: WaterProbe): WaterProbeWire;
 /** A `channelinfo` frame's per-channel description. */
 export interface ChannelInfo {
     channelNumber: number;

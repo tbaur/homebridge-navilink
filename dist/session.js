@@ -763,7 +763,8 @@ class NaviLinkSession {
             name: this.nameFor(gateway.listed.macAddress, status.channelNumber),
             reason,
             observation,
-            kept: kept.map((probe) => ({ probe, sent: (0, channel_1.waterProbeWireValue)(status.raw, probe) })),
+            kept,
+            sent: (probe) => (0, channel_1.waterProbeWireValues)(status.raw, probe),
         }));
         this.observations.set(deviceId, observation);
         if (reason === 'push') {
@@ -774,13 +775,14 @@ class NaviLinkSession {
     /**
      * Carry a water probe's last real reading through a frame that has none.
      *
-     * A frame can arrive with a placeholder where a probe that was reporting a
-     * moment ago should be. An NHW700-199AE's hot water tiles showed 32 °F for
-     * a few seconds after a recirculation press, which points to one. Taken at
-     * its word, that frame takes a working probe away for a few seconds. So a
-     * gap keeps the last real reading, for as long as a live observation would
-     * count as current. A probe that has really stopped reporting goes absent
-     * once that window passes. Returns the probes kept.
+     * By now a probe with no reading had a placeholder or nothing in both of its
+     * copies, the channel average and the unit's own field. A placeholder in
+     * the average alone is already read through to the unit by
+     * `decodeChannel`. Taken at its word, a frame empty in both takes a working
+     * probe away for a poll. So a gap keeps the last real reading, for as long
+     * as a live observation would count as current. A probe that has really
+     * stopped reporting goes absent once that window passes. Returns the probes
+     * kept.
      */
     keepWaterReadings(deviceId, observation) {
         const last = this.lastWaterReadings.get(deviceId) ?? {};
@@ -959,12 +961,14 @@ const WATER_PROBE_LABEL = {
 /**
  * One debug line per status frame, so a report can say what the appliance sent.
  *
- * Decoded values only, in the appliance's own scale, with no identifier in
- * them. A probe carried over from an earlier frame says so, with the wire
- * value this frame sent in its place.
+ * Decoded values, in the appliance's own scale, with no identifier in them.
+ * A water probe that was carried over from an earlier frame, or that has no
+ * reading at all, also shows the two wire values this frame sent for it: the
+ * channel average and the unit's own reading. Those are what tell a
+ * placeholder from a probe that is not there.
  */
 function describeStatusFrame(input) {
-    const { name, reason, observation, kept } = input;
+    const { name, reason, observation, kept, sent } = input;
     const temperature = (value) => (value === undefined ? '-' : (0, utils_1.formatNative)(value, observation.scale));
     const parts = [
         `power ${observation.power ? 'on' : 'off'}`,
@@ -974,7 +978,20 @@ function describeStatusFrame(input) {
         `setpoint ${temperature(observation.dhwSetpoint)}`,
         ...channel_1.WATER_PROBES.map((probe) => `${WATER_PROBE_LABEL[probe]} ${temperature(observation[probe])}`),
     ];
-    const carried = kept.map(({ probe, sent }) => (`${WATER_PROBE_LABEL[probe]} (frame sent ${typeof sent === 'number' ? String(sent) : 'nothing'})`));
-    const note = carried.length === 0 ? '' : `; kept earlier ${carried.join(', ')}`;
-    return `${name}: status ${reason}: ${parts.join(', ')}${note}`;
+    const wire = (value) => {
+        if (value === undefined) {
+            return 'nothing';
+        }
+        return typeof value === 'number' ? String(value) : 'a non-number';
+    };
+    const whatWasSent = (probe) => {
+        const { average, unit } = sent(probe);
+        return `${WATER_PROBE_LABEL[probe]} (frame sent average ${wire(average)}, unit ${wire(unit)})`;
+    };
+    const empty = channel_1.WATER_PROBES.filter((probe) => observation[probe] === undefined);
+    const notes = [
+        ...(kept.length === 0 ? [] : [`kept earlier ${kept.map(whatWasSent).join(', ')}`]),
+        ...(empty.length === 0 ? [] : [`no reading for ${empty.map(whatWasSent).join(', ')}`]),
+    ];
+    return `${name}: status ${reason}: ${[parts.join(', '), ...notes].join('; ')}`;
 }

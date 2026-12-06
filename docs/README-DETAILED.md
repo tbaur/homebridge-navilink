@@ -108,14 +108,14 @@ Two ticks, two sensors each:
 
 | Option | Sensor | Field |
 | --- | --- | --- |
-| `dhwSensors` | Hot Water Out | `avgOutletTemp` |
-| `dhwSensors` | Hot Water In | `avgInletTemp` |
-| `heatingSensors` | Heating Flow | `avgSupplyTemp` |
-| `heatingSensors` | Heating Return | `avgReturnTemp` |
+| `dhwSensors` | Hot Water Out | `avgOutletTemp`, else the unit's `currentOutletTemp` |
+| `dhwSensors` | Hot Water In | `avgInletTemp`, else the unit's `currentInletTemp` |
+| `heatingSensors` | Heating Flow | `avgSupplyTemp`, else the unit's `currentSupplyTemp` |
+| `heatingSensors` | Heating Return | `avgReturnTemp`, else the unit's `currentReturnTemp` |
 
 Each one disables itself and reports No Response if the appliance does not report it (`no outlet temp`, `no inlet temp`, `no flow temp`, `no return temp`).
 
-A status frame sometimes arrives without a reading for a probe that was reporting a moment before: on at least one water heater this appears to happen right after a recirculation press. The sensor then keeps its last reading, for as long as a live reading counts as current (three poll intervals), instead of dropping out for a few seconds. A reading of exactly 0 °C (32 °F) counts as no reading, because water at 0 °C is ice.
+A reading of exactly 0 °C (32 °F) counts as no reading, because water at 0 °C is ice. An NCB-240E has been seen sending 32 in the channel averages while firing, with the real readings in its unit entry, so a sensor whose average is missing or 0 °C reads the unit's own value instead. If neither has a reading, a sensor that was reporting keeps its last reading for as long as a live reading counts as current (three poll intervals), instead of dropping out.
 
 After a sign-in, the settings page does not offer the heating pair on a water heater (NPE, NPE2, NPN, NVW and their cascades). A water heater has no heating loop, and the values it sends in those fields are placeholders, so the plugin ignores them even if the pair is turned on by hand: both sensors report No Response and the log says `no heating loop on a water heater`. The flow-and-return pair is genuinely useful on a boiler or combi: the difference between them is how much heat the system is actually delivering.
 
@@ -386,7 +386,7 @@ Look for `platform disabled` in the log. That means the configuration could not 
 **4. Accessories exist but never get a reading.**
 Check the gateway shows as connected in the NaviLink app. The plugin cannot see anything the app cannot.
 
-To see what the appliance actually sends, turn on Homebridge debug mode. Each status frame is then logged as one line, for example `Boiler: status push: power on, recirculation off, setpoint 120°F, out 113°F, in 92°F, flow -, return -`. A sensor that kept an earlier reading says so at the end of the line, with what the frame sent instead.
+To see what the appliance actually sends, turn on Homebridge debug mode. Each status frame is then logged as one line, for example `Boiler: status push: power on, recirculation off, setpoint 120°F, out 113°F, in 92°F, flow -, return -`. A water probe that kept an earlier reading, or has no reading, is named again at the end of the line with the two values the frame sent for it, for example `no reading for flow (frame sent average 32, unit 0)`. The first is the channel average and the second is the unit's own reading. Those two values are what to include in an issue.
 
 **5. The heating thermostat reports no loop.**
 Look for `no heating loop` in the log. Your appliance is a water heater, or it reports `heatControl` off or an empty setpoint range, which is a combi whose heating side was never commissioned. Turn the accessory off in the settings.

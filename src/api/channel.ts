@@ -113,9 +113,14 @@ export type WaterProbe = (typeof WATER_PROBES)[number]
 
 /**
  * Where each water probe is read from: the channel average, else the first
- * unit's own reading. On a single appliance they are the same number; on a
- * cascade the average describes what the installation is doing, which is
- * what a tile should show.
+ * unit's own reading. On a cascade the average describes what the
+ * installation is doing, which is what a tile should show.
+ *
+ * The two do not always agree on a single appliance. An idle NCB-240E sent
+ * the same numbers in both. The same appliance, firing with hot water
+ * flowing, sent 32 in all four averages while its unit entry carried real
+ * readings. So an average that is missing or a placeholder falls through to
+ * the unit's reading. See {@link decodeChannel}.
  */
 const WATER_PROBE_FIELDS: Readonly<Record<WaterProbe, readonly [string, string]>> = {
   dhwOutlet: ['avgOutletTemp', 'currentOutletTemp'],
@@ -124,13 +129,21 @@ const WATER_PROBE_FIELDS: Readonly<Record<WaterProbe, readonly [string, string]>
   heatReturn: ['avgReturnTemp', 'currentReturnTemp'],
 }
 
-/** The wire value a water probe is decoded from, exactly as the frame sent it. */
-export function waterProbeWireValue(
+/** What a frame sent for one water probe, exactly as it sent it. */
+export interface WaterProbeWire {
+  /** The channel average. */
+  average: unknown
+  /** The first unit's own reading. */
+  unit: unknown
+}
+
+/** The wire values a water probe is decoded from. */
+export function waterProbeWireValues(
   state: Readonly<Record<string, unknown>>,
   probe: WaterProbe,
-): unknown {
+): WaterProbeWire {
   const [average, perUnit] = WATER_PROBE_FIELDS[probe]
-  return state[average] ?? firstUnitStatus(state)?.[perUnit]
+  return { average: state[average], unit: firstUnitStatus(state)?.[perUnit] }
 }
 
 /**
@@ -138,11 +151,11 @@ export function waterProbeWireValue(
  *
  * Water at 0 °C is ice. A working appliance never reports it at its outlet,
  * its inlet or on its loop, so 0 °C there is a placeholder, not a reading. On
- * a Fahrenheit appliance that is wire value 32: the NHW700-199AE sends 32 in
- * the heating fields it does not have, and its hot water tiles showed 32 °F
- * for a few seconds after a recirculation press. On a Celsius appliance it is
- * wire value 0, which {@link isAbsentProbe} already catches. Never applied to
- * the outdoor probe: 0 °C outdoors is weather.
+ * a Fahrenheit appliance that is wire value 32: a firing NCB-240E sent 32 in
+ * all four channel averages while its unit entry carried real readings, and
+ * the NHW700-199AE sends 32 in the heating fields it does not have. On a
+ * Celsius appliance it is wire value 0, which {@link isAbsentProbe} already
+ * catches. Never applied to the outdoor probe: 0 °C outdoors is weather.
  */
 function isFreezingPlaceholder(raw: unknown, scale: TemperatureScale): boolean {
   return raw === (scale === 'fahrenheit' ? 32 : 0)
@@ -310,9 +323,14 @@ export function decodeChannel(input: {
   const probe = (raw: unknown): number | undefined => (
     isAbsentProbe(raw) ? undefined : decodeWireTemperature(raw, scale)
   )
+  // A placeholder is not a reading wherever it appears, so a placeholder
+  // average falls through to the unit's own reading rather than ending there.
+  const waterReading = (raw: unknown): number | undefined => (
+    isFreezingPlaceholder(raw, scale) ? undefined : probe(raw)
+  )
   const waterProbe = (key: WaterProbe): number | undefined => {
-    const raw = waterProbeWireValue(state, key)
-    return isFreezingPlaceholder(raw, scale) ? undefined : probe(raw)
+    const sent = waterProbeWireValues(state, key)
+    return waterReading(sent.average) ?? waterReading(sent.unit)
   }
   // A water heater has no heating loop, so its flow and return fields hold a
   // placeholder, not a reading. An NPN in Fahrenheit sends 32 for both, not

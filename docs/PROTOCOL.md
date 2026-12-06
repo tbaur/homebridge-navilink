@@ -150,7 +150,9 @@ A Celsius appliance therefore has twice the resolution of a Fahrenheit one. Home
 
 This is a heuristic and it is wrong for an installation that really is at 0 °F. That trade is deliberate: a missing sensor is common and a reading of exactly zero is rare.
 
-Zero is not the only placeholder. In the four water probes (hot water out and in, heating flow and return), a reading of exactly 0 °C also means no reading: wire value 32 on a Fahrenheit appliance. An NHW700-199AE's hot water tiles showed 32 °F for a few seconds after a recirculation press, which points to a frame carrying 32 there. That frame has not been captured yet. Water at 0 °C is ice, so a working appliance never reports it there. The outdoor probe is not included, because 0 °C outdoors is weather. A water probe that was reporting keeps its last reading through such a frame, for as long as a live reading would count as current. See the next section for the heating flow and return on a water heater.
+Zero is not the only placeholder. In the four water probes (hot water out and in, heating flow and return), a reading of exactly 0 °C also means no reading: wire value 32 on a Fahrenheit appliance. A captured frame from an NCB-240E that was firing, with hot water flowing, carried **32 in all four channel averages** (`avgOutletTemp`, `avgInletTemp`, `avgSupplyTemp`, `avgReturnTemp`) while its unit entry carried real readings in `currentOutletTemp` and the rest. Water at 0 °C is ice, so a working appliance never reports it there. The outdoor probe is not included, because 0 °C outdoors is weather.
+
+Each water probe is read from the channel average, and from the first unit's own reading when the average is missing or a placeholder. Only when both copies have no reading does the probe have none. A probe that was reporting then keeps its last reading, for as long as a live reading would count as current. No captured frame has shown both copies empty for a working probe. See the next section for the heating flow and return on a water heater.
 
 ### A water heater fills in the heating fields anyway
 
@@ -172,7 +174,7 @@ So the plugin requires three things to agree before it exposes a heating thermos
 | `onDemandUseFlag` | Recirculation running now |
 | `errorCode`, `subErrorCode` | Per unit, inside `unitInfo.unitStatusList` |
 
-Note that `avg*` fields are the channel average across units, while `current*` inside each unit entry is that unit's own reading. On a single-unit appliance they agree.
+Note that `avg*` fields are the channel average across units, while `current*` inside each unit entry is that unit's own reading. On a single-unit NCB-240E they agreed while it was idle. While it was firing, the averages sent the 32 placeholder and the unit entry sent real readings, so the plugin falls back to the unit's reading when an average is missing or a placeholder.
 
 ## Control
 

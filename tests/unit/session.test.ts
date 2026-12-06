@@ -286,15 +286,52 @@ function statusChannel(channel: Record<string, unknown>): Record<string, unknown
   return { channelStatus: { ...recorded, channel: { ...recorded.channel, ...channel } } }
 }
 
+/** Channel fields that replace some of the recorded unit's own readings. */
+function unitWith(fields: Record<string, unknown>): Record<string, unknown> {
+  const recorded = channelStatusFrame.response.channelStatus.channel.unitInfo
+  const [first, ...rest] = recorded.unitStatusList
+  return { unitInfo: { ...recorded, unitStatusList: [{ ...first, ...fields }, ...rest] } }
+}
+
+describe('a status frame whose channel averages send 32', () => {
+  it('shows the unit\'s own readings from the first frame, with nothing to explain', async () => {
+    // The shape a firing NCB-240E sent right after a restart. Each probe tile
+    // reported No Response and logged that its probe was missing.
+    const built = await started()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus(statusChannel({
+      avgOutletTemp: 32,
+      avgInletTemp: 32,
+      avgSupplyTemp: 32,
+      avgReturnTemp: 32,
+    }))
+    await drain()
+
+    const observation = built.observed[0]?.observation
+    expect(observation?.dhwOutlet).toBe(88)
+    expect(observation?.dhwInlet).toBe(84)
+    expect(observation?.heatSupply).toBe(95)
+    expect(observation?.heatReturn).toBe(97)
+    const line = built.log.calls.find((entry) => entry.includes(': status '))
+    expect(line).toContain('out 88°F, in 84°F, flow 95°F, return 97°F')
+    expect(line).not.toContain('kept earlier')
+    expect(line).not.toContain('no reading')
+    await built.session.stop()
+  })
+})
+
 describe('a status frame without a water reading', () => {
   it('keeps the last real hot water readings through a frame that sends 32 for them', async () => {
-    // What an NHW700-199AE's hot water tiles pointed to right after a
-    // recirculation press. Taken at its word, such a frame takes two working
-    // probes away for a few seconds.
+    // Both copies of each probe, the channel average and the unit's own
+    // reading. Taken at its word, such a frame takes two working probes away.
     const built = await started()
     built.connection.deliverChannelInfo()
     built.connection.deliverChannelStatus()
-    built.connection.deliverChannelStatus(statusChannel({ avgOutletTemp: 32, avgInletTemp: 32 }))
+    built.connection.deliverChannelStatus(statusChannel({
+      avgOutletTemp: 32,
+      avgInletTemp: 32,
+      ...unitWith({ currentOutletTemp: 32, currentInletTemp: 32 }),
+    }))
     await drain()
 
     expect(built.observed).toHaveLength(2)
@@ -311,7 +348,10 @@ describe('a status frame without a water reading', () => {
     built.connection.deliverChannelStatus()
     await drain()
     built.setNow(NOW + 3 * 60 * 1_000 + 1)
-    built.connection.deliverChannelStatus(statusChannel({ avgOutletTemp: 0, currentOutletTemp: 0 }))
+    built.connection.deliverChannelStatus(statusChannel({
+      avgOutletTemp: 0,
+      ...unitWith({ currentOutletTemp: 0 }),
+    }))
     await drain()
 
     expect(built.observed[1]?.observation.dhwOutlet).toBeUndefined()
@@ -322,7 +362,10 @@ describe('a status frame without a water reading', () => {
     const built = await started()
     built.connection.deliverChannelInfo()
     built.connection.deliverChannelStatus()
-    built.connection.deliverChannelStatus(statusChannel({ avgInletTemp: 32 }))
+    built.connection.deliverChannelStatus(statusChannel({
+      avgInletTemp: 32,
+      ...unitWith({ currentInletTemp: 32 }),
+    }))
     await drain()
 
     const lines = built.log.calls.filter((line) => line.includes(': status '))
@@ -330,7 +373,24 @@ describe('a status frame without a water reading', () => {
     expect(lines[0]).toContain('status startup: power on')
     expect(lines[0]).toContain('out 88°F, in 84°F')
     expect(lines[1]).toContain('status push')
-    expect(lines[1]).toContain('; kept earlier in (frame sent 32)')
+    expect(lines[1]).toContain('; kept earlier in (frame sent average 32, unit 32)')
+    await built.session.stop()
+  })
+
+  it('logs what the frame sent for a probe with no reading', async () => {
+    // At startup there is nothing to keep, so the line has to show both wire
+    // values: that is what tells a placeholder from a probe that is not there.
+    const built = await started()
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus(statusChannel({
+      avgSupplyTemp: 32,
+      ...unitWith({ currentSupplyTemp: 0 }),
+    }))
+    await drain()
+
+    const line = built.log.calls.find((entry) => entry.includes(': status '))
+    expect(line).toContain('flow -')
+    expect(line).toContain('; no reading for flow (frame sent average 32, unit 0)')
     await built.session.stop()
   })
 })

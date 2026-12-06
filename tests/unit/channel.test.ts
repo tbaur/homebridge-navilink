@@ -424,20 +424,66 @@ describe('decodeChannel on a water probe reading 0 °C', () => {
     })
   }
 
-  it('treats 32 in a hot water probe on a Fahrenheit appliance as no reading', () => {
-    // Water at 0 °C is ice. The NHW700-199AE's hot water tiles showed 32 °F
-    // for a few seconds after a recirculation press.
-    const decoded = decodeWith({ avgOutletTemp: 32, avgInletTemp: 32 })!
+  /** Channel fields that replace some of the recorded unit's own readings. */
+  function unitWith(fields: Record<string, unknown>): Record<string, unknown> {
+    const recorded = channelStatusFrame.response.channelStatus.channel.unitInfo
+    const [first, ...rest] = recorded.unitStatusList
+    return { unitInfo: { ...recorded, unitStatusList: [{ ...first, ...fields }, ...rest] } }
+  }
+
+  const ALL_AVERAGES_32 = {
+    avgOutletTemp: 32,
+    avgInletTemp: 32,
+    avgSupplyTemp: 32,
+    avgReturnTemp: 32,
+  }
+
+  it('reads the unit\'s own readings when every channel average sends 32', () => {
+    // The shape a firing NCB-240E sent: 32 in all four averages, real
+    // readings in its unit entry. Before, every tile showed 32 °F or nothing.
+    const decoded = decodeWith(ALL_AVERAGES_32)!
+
+    expect(decoded.dhwOutlet).toBe(88)
+    expect(decoded.dhwInlet).toBe(84)
+    expect(decoded.heatSupply).toBe(95)
+    expect(decoded.heatReturn).toBe(97)
+  })
+
+  it('reads the unit\'s own reading when an average sends 0', () => {
+    expect(decodeWith({ avgInletTemp: 0 })?.dhwInlet).toBe(84)
+  })
+
+  it('keeps a real average when the unit\'s own reading is the placeholder', () => {
+    const decoded = decodeWith({ avgOutletTemp: 120, ...unitWith({ currentOutletTemp: 32 }) })!
+
+    expect(decoded.dhwOutlet).toBe(120)
+  })
+
+  it('treats 32 in both copies of a hot water probe as no reading', () => {
+    // Water at 0 °C is ice.
+    const decoded = decodeWith({
+      avgOutletTemp: 32,
+      avgInletTemp: 32,
+      ...unitWith({ currentOutletTemp: 32, currentInletTemp: 32 }),
+    })!
 
     expect(decoded.dhwOutlet).toBeUndefined()
     expect(decoded.dhwInlet).toBeUndefined()
   })
 
-  it('treats 32 in a heating probe the same way', () => {
-    const decoded = decodeWith({ avgSupplyTemp: 32, avgReturnTemp: 32 })!
+  it('treats 32 in both copies of a heating probe the same way', () => {
+    const decoded = decodeWith({
+      avgSupplyTemp: 32,
+      avgReturnTemp: 32,
+      ...unitWith({ currentSupplyTemp: 32, currentReturnTemp: 32 }),
+    })!
 
     expect(decoded.heatSupply).toBeUndefined()
     expect(decoded.heatReturn).toBeUndefined()
+  })
+
+  it('treats a placeholder average with no unit reading as no reading', () => {
+    expect(decodeWith({ avgOutletTemp: 32, unitInfo: undefined })?.dhwOutlet).toBeUndefined()
   })
 
   it('keeps a reading one degree above freezing', () => {
@@ -450,5 +496,9 @@ describe('decodeChannel on a water probe reading 0 °C', () => {
 
   it('keeps wire value 32 on a Celsius appliance, where it means 16 °C', () => {
     expect(decodeWith({ avgInletTemp: 32 }, { temperatureType: 1 })?.dhwInlet).toBe(16)
+  })
+
+  it('reads the unit\'s own reading on a Celsius appliance whose average sends 0', () => {
+    expect(decodeWith({ avgInletTemp: 0 }, { temperatureType: 1 })?.dhwInlet).toBe(42)
   })
 })
