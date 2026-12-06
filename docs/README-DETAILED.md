@@ -131,6 +131,8 @@ An appliance with no probe reports `0`. The plugin treats that as absent, not as
 
 **State is No Response** until the appliance has actually been read, and not a value it cannot confirm. That includes a setpoint you just dragged to: it is shown while the write is settling, and not once the appliance is out of reach. HomeKit has no event for No Response, so a controller sees it on its next read.
 
+**A restart does not show 32 °F.** When the Home app loads its accessory list, HAP-NodeJS answers 0 °C, which the app shows as 32 °F, for any temperature it cannot read, not No Response. So the plugin keeps each appliance's last reading in the accessory cache. After a restart that reading answers reads until the first live frame, and only while it is younger than three poll intervals, the same limit a live reading has. Writes never use it: a setpoint or switch change waits for a live reading. After a longer stop, or while the cloud cannot be reached, there is no reading to give, and the Home app can still show 32 °F for a few seconds until the appliance reports.
+
 **Never loses your rooms.** A broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`).
 
 **Control is rate-limited, and the cloud's own limit is honoured.** Commands to one gateway leave at least a second apart. Commands that arrive together, from a scene that touches several tiles, are queued in order, not sent together. When the cloud refuses one for arriving too soon, the log is `rate limited` and the plugin pauses for 30 seconds. It does not keep sending to a channel that is already refusing, and a credential refresh in the middle of that pause does not cut it short.

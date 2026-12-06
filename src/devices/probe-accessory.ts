@@ -82,7 +82,7 @@ export class ProbeAccessory extends BaseAccessory {
   }
 
   private readNative(): number | undefined {
-    const observation = this.host.observationFor(this.deviceId)
+    const observation = this.host.readableObservationFor(this.deviceId)
     if (observation === undefined) {
       return undefined
     }
@@ -97,6 +97,17 @@ export class ProbeAccessory extends BaseAccessory {
       throw this.communicationFailure()
     }
     return nativeToCelsius(native, observation.scale)
+  }
+
+  protected override primeReadings(observation: ChannelObservation): void {
+    const value = observation[FIELD_BY_KIND[this.kind]]
+    if (typeof value === 'number') {
+      this.publish(
+        this.service,
+        this.host.hap.Characteristic.CurrentTemperature,
+        nativeToCelsius(value, observation.scale),
+      )
+    }
   }
 
   protected override updateFromObservation(

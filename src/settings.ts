@@ -278,6 +278,11 @@ export const SETPOINT_COALESCE_MS = 800
  */
 export const STALE_OBSERVATION_INTERVALS = 3
 
+/** The age at which an observation stops counting as current, in ms. */
+export function maxObservationAgeMs(statusIntervalSec: number): number {
+  return statusIntervalSec * 1_000 * STALE_OBSERVATION_INTERVALS
+}
+
 // --- Limits ----------------------------------------------------------------
 
 /** Lowest channel number on a gateway. */

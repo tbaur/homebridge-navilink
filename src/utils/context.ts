@@ -18,9 +18,16 @@
 
 import type { PlatformAccessory } from 'homebridge'
 
+import { OPTIONAL_READINGS } from '../api/channel'
 import { DEFAULT_MODEL } from '../settings'
-import type { AccessoryContext, ResolvedAccessory } from '../types'
-import { isAccessoryKind } from '../types'
+import type {
+  AccessoryContext,
+  ApplianceFamily,
+  ChannelObservation,
+  ResolvedAccessory,
+  UnitReadings,
+} from '../types'
+import { APPLIANCE_FAMILIES, isAccessoryKind } from '../types'
 import { asRecord } from './records'
 import { newAccessorySerialNumber } from './serial'
 import type { TemperatureScale } from './temperature'
@@ -35,6 +42,119 @@ import type { TemperatureScale } from './temperature'
 export function readContextScale(value: unknown): TemperatureScale | undefined {
   const scale = asRecord(value)?.scale
   return scale === 'celsius' || scale === 'fahrenheit' ? scale : undefined
+}
+
+/**
+ * The observation a cached context saved, if every field in it is usable.
+ *
+ * All or nothing. A partial observation would answer some reads and not
+ * others, from one frame, and a field of the wrong type would reach HomeKit
+ * as a reading. Anything this version did not write is rejected rather than
+ * repaired.
+ */
+export function readContextObservation(value: unknown): ChannelObservation | undefined {
+  const saved = asRecord(asRecord(value)?.lastObservation)
+  if (saved === undefined) {
+    return undefined
+  }
+  const { channelNumber, unitCount, observedAt } = saved
+  const scale = readContextScale(saved)
+  const family = readFamily(saved.family)
+  const readings = readUnitReadings(saved.readings)
+  const flags = readFlags(saved)
+  if (
+    !isPositiveInteger(channelNumber)
+    || !isPositiveInteger(unitCount)
+    || typeof observedAt !== 'number'
+    || !Number.isFinite(observedAt)
+    || scale === undefined
+    || family === undefined
+    || readings === undefined
+    || flags === undefined
+  ) {
+    return undefined
+  }
+  const observation: ChannelObservation = {
+    channelNumber,
+    family,
+    scale,
+    unitCount,
+    ...flags,
+    readings,
+    observedAt,
+  }
+  for (const key of OPTIONAL_READINGS) {
+    const reading = saved[key]
+    if (reading === undefined) {
+      continue
+    }
+    if (typeof reading !== 'number' || !Number.isFinite(reading)) {
+      return undefined
+    }
+    observation[key] = reading
+  }
+  return observation
+}
+
+/** The boolean fields of a saved observation, or undefined if any is missing. */
+function readFlags(saved: Readonly<Record<string, unknown>>): Pick<
+  ChannelObservation,
+  | 'power'
+  | 'heating'
+  | 'heatingActive'
+  | 'heatingSupported'
+  | 'recirculationEquipped'
+  | 'recirculationOn'
+> | undefined {
+  const {
+    power,
+    heating,
+    heatingActive,
+    heatingSupported,
+    recirculationEquipped,
+    recirculationOn,
+  } = saved
+  if (
+    typeof power !== 'boolean'
+    || typeof heating !== 'boolean'
+    || typeof heatingActive !== 'boolean'
+    || typeof heatingSupported !== 'boolean'
+    || typeof recirculationEquipped !== 'boolean'
+    || typeof recirculationOn !== 'boolean'
+  ) {
+    return undefined
+  }
+  return { power, heating, heatingActive, heatingSupported, recirculationEquipped, recirculationOn }
+}
+
+function readFamily(value: unknown): ApplianceFamily | undefined {
+  return APPLIANCE_FAMILIES.find((family) => family === value)
+}
+
+function readUnitReadings(value: unknown): UnitReadings | undefined {
+  const saved = asRecord(value)
+  const errorCode = saved?.errorCode
+  const subErrorCode = saved?.subErrorCode
+  if (!isInteger(errorCode) || !isInteger(subErrorCode)) {
+    return undefined
+  }
+  const readings: UnitReadings = { errorCode, subErrorCode }
+  const controllerVersion = saved?.controllerVersion
+  if (controllerVersion !== undefined) {
+    if (!isInteger(controllerVersion)) {
+      return undefined
+    }
+    readings.controllerVersion = controllerVersion
+  }
+  return readings
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value)
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return isInteger(value) && value >= 1
 }
 
 /**

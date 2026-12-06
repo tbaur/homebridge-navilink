@@ -363,6 +363,7 @@ export function harness(overrides: {
     pluginVersion: '0.1.0',
     isReadOnly: overrides.readOnly === true,
     observationFor: () => observation,
+    readableObservationFor: () => observation,
     control: () => intent,
     noteOptimisticWrite: (_deviceId, patch) => {
       optimistic.push(patch)

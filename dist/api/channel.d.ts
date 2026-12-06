@@ -108,3 +108,5 @@ export declare function decodeChannel(input: {
  * built, and not only where an observation is decoded.
  */
 export declare function unitCountOf(description: Readonly<Record<string, unknown>> | undefined): number;
+/** The readings an appliance may or may not report, set only when it does. */
+export declare const OPTIONAL_READINGS: readonly ["dhwSetpoint", "dhwMin", "dhwMax", "heatSetpoint", "heatMin", "heatMax", "dhwOutlet", "dhwInlet", "heatSupply", "heatReturn", "outdoor"];

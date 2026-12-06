@@ -79,7 +79,8 @@ export class PowerAccessory extends BaseAccessory {
   }
 
   private restore(): void {
-    const observation = this.host.observationFor(this.deviceId)
+    // Republishes what a read would answer and sends nothing.
+    const observation = this.host.readableObservationFor(this.deviceId)
     if (observation === undefined) {
       return
     }

@@ -68,7 +68,8 @@ class PowerAccessory extends base_accessory_1.BaseAccessory {
         this.publish(this.service, this.host.hap.Characteristic.On, observation.power);
     }
     restore() {
-        const observation = this.host.observationFor(this.deviceId);
+        // Republishes what a read would answer and sends nothing.
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             return;
         }

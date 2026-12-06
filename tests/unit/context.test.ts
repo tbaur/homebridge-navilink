@@ -15,9 +15,13 @@ import type { PlatformAccessory } from 'homebridge'
 
 import { DEFAULT_MODEL } from '../../src/settings'
 import type { AccessoryContext, ResolvedAccessory } from '../../src/types'
-import { bindAccessoryContext, parseAccessoryContext } from '../../src/utils/context'
+import {
+  bindAccessoryContext,
+  parseAccessoryContext,
+  readContextObservation,
+} from '../../src/utils/context'
 import { newAccessorySerialNumber } from '../../src/utils/serial'
-import { DEVICE_ID, FakeAccessory } from '../helpers/hap'
+import { DEVICE_ID, FakeAccessory, observation } from '../helpers/hap'
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
@@ -210,3 +214,38 @@ describe('newAccessorySerialNumber', () => {
   })
 })
 
+
+describe('readContextObservation', () => {
+  /** A saved observation as it comes back from disk: through JSON. */
+  function fromDisk(value: unknown): unknown {
+    return JSON.parse(JSON.stringify({ lastObservation: value })) as unknown
+  }
+
+  it('reads back an observation exactly as it was saved', () => {
+    const saved = observation({ dhwOutlet: 113, outdoor: undefined })
+
+    expect(readContextObservation(fromDisk(saved))).toEqual(
+      JSON.parse(JSON.stringify(saved)),
+    )
+  })
+
+  it('finds nothing in a context written before observations were saved', () => {
+    expect(readContextObservation({ kind: 'dhw', deviceId: DEVICE_ID })).toBeUndefined()
+    expect(readContextObservation(undefined)).toBeUndefined()
+  })
+
+  it.each([
+    ['a missing flag', { power: undefined }],
+    ['a flag of the wrong type', { power: 'yes' }],
+    ['an unknown family', { family: 'NOPE' }],
+    ['an unknown scale', { scale: 'kelvin' }],
+    ['a reading that is not a number', { dhwOutlet: '113' }],
+    ['a channel that is not a whole number', { channelNumber: 1.5 }],
+    ['no observation time', { observedAt: undefined }],
+    ['fault codes that are not whole numbers', { readings: { errorCode: 'x', subErrorCode: 0 } }],
+  ])('rejects the whole observation for %s', (_label, patch) => {
+    // A partial observation would answer some reads and not others, and a
+    // field of the wrong type would reach HomeKit as a reading.
+    expect(readContextObservation(fromDisk({ ...observation(), ...patch }))).toBeUndefined()
+  })
+})

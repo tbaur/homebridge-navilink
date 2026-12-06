@@ -58,6 +58,16 @@ export interface AccessoryHost {
    */
   observationFor(deviceId: string): ChannelObservation | undefined
 
+  /**
+   * The observation to answer a HomeKit read with.
+   *
+   * The live observation when there is one. Straight after a restart, before
+   * the first live frame, the last observation saved before Homebridge
+   * stopped, for as long as it is younger than the staleness window. Reads
+   * only: every write still needs {@link observationFor}.
+   */
+  readableObservationFor(deviceId: string): ChannelObservation | undefined
+
   /** Send a command to an appliance. */
   control(deviceId: string): ControlIntent
 

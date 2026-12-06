@@ -102,7 +102,8 @@ class RecirculationAccessory extends base_accessory_1.BaseAccessory {
         return this.host.observationFor(this.deviceId)?.recirculationEquipped;
     }
     restore() {
-        const observation = this.host.observationFor(this.deviceId);
+        // Republishes what a read would answer and sends nothing.
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             return;
         }

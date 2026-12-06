@@ -18,8 +18,16 @@
  * tempting to return the last value, or a plausible default, so the Home app
  * looks tidy. Both are worse than a grey tile: an automation cannot tell a
  * remembered 49 °C from a current one, and this plugin drives a gas appliance.
- * {@link requireObservedState} is the only way a subclass gets state, and it
- * is the only place that decision is made.
+ * {@link requireObservedState} is the only way a subclass gets state for a
+ * read, and it is the only place that decision is made.
+ *
+ * One reading crosses a restart. HAP-NodeJS does not report No Response for a
+ * read that throws while the Home app loads its accessory list: it sends 0 °C
+ * for every temperature instead, so a refusal shows as a hard freeze. Reads
+ * therefore accept the observation saved before Homebridge stopped, until the
+ * first live frame, and only while it is younger than the same staleness
+ * window a live observation gets. By the plugin's own rule that observation
+ * is still current. Writes never use it.
  *
  * **Answer HomeKit inside its budget.** HAP abandons a write after nine
  * seconds and warns at three. A cloud round trip can legitimately take longer
@@ -69,6 +77,29 @@ class BaseAccessory {
         }
     }
     /**
+     * Seed what HAP answers from its cache with a reading saved before a restart.
+     *
+     * HAP-NodeJS calls the read handlers for only the first accessory-list
+     * request in any five seconds, and answers the rest from each
+     * characteristic's cached value, which starts at 0 °C. Values only: nothing
+     * is logged and no other state changes, because this is not a frame.
+     */
+    primeFromCarriedOver(observation) {
+        if (this.stopped) {
+            return;
+        }
+        try {
+            this.primeReadings(observation);
+        }
+        catch (error) {
+            this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: prime failed: ${(0, utils_1.describeError)(error)}`);
+        }
+    }
+    /** Publish the readings a cached answer must not get wrong. None by default. */
+    primeReadings(_observation) {
+        // Only temperatures need this: their HAP default reads as a hard freeze.
+    }
+    /**
      * Report that the appliance can no longer be heard from.
      *
      * Nothing is pushed to HomeKit: HAP has no event for an error. The session
@@ -87,14 +118,14 @@ class BaseAccessory {
         this.stopped = true;
     }
     /**
-     * The current observation, or a HAP communication failure.
+     * The observation to answer a read with, or a HAP communication failure.
      *
-     * The single place an accessory is allowed to obtain state, so the decision
-     * to report No Response rather than a remembered value is made once. See the
-     * file header.
+     * The single place a read handler is allowed to obtain state, so the
+     * decision to report No Response rather than a remembered value is made
+     * once. See the file header.
      */
     requireObservedState() {
-        const observation = this.host.observationFor(this.deviceId);
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             throw this.communicationFailure();
         }

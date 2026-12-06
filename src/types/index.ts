@@ -239,6 +239,15 @@ export interface AccessoryContext {
    * the first frame lands. Setpoint bounds still come from a live observation.
    */
   scale?: TemperatureScale
+  /**
+   * The appliance's last observation before Homebridge stopped.
+   *
+   * Answers HomeKit reads after a restart until the first live frame, and only
+   * while it is younger than the staleness window. Without it, HAP-NodeJS
+   * answers the Home app's accessory list with 0 °C for every temperature
+   * whose read handler refuses. Never used for a write.
+   */
+  lastObservation?: ChannelObservation
 }
 
 /** Charge, flow and usage readings that only some families report. */

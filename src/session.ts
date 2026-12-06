@@ -71,12 +71,12 @@ import {
   CONTROL_RATE_LIMIT_MS,
   CREDENTIAL_REFRESH_MARGIN_MS,
   GATEWAY_NOT_FOUND_BACKOFF_MAX_MS,
+  maxObservationAgeMs,
   MIN_REFRESH_DELAY_MS,
   RECONNECT_BACKOFF_BASE_MS,
   RECONNECT_BACKOFF_FLOOR_MS,
   RECONNECT_BACKOFF_MAX_MS,
   RECONNECT_STABLE_SESSION_MS,
-  STALE_OBSERVATION_INTERVALS,
   STATUS_RESPONSE_TIMEOUT_MS,
 } from './settings'
 import type {
@@ -321,7 +321,7 @@ export class NaviLinkSession {
     if (observation === undefined) {
       return undefined
     }
-    const maxAgeMs = this.options.statusIntervalSec * 1_000 * STALE_OBSERVATION_INTERVALS
+    const maxAgeMs = maxObservationAgeMs(this.options.statusIntervalSec)
     return this.now() - observation.observedAt > maxAgeMs ? undefined : observation
   }
 

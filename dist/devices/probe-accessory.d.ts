@@ -40,6 +40,7 @@ export declare class ProbeAccessory extends BaseAccessory {
     constructor(init: ProbeAccessoryInit);
     private readNative;
     private readCelsius;
+    protected primeReadings(observation: ChannelObservation): void;
     protected updateFromObservation(observation: ChannelObservation, _reason: RefreshReason): void;
     private warnAbsent;
 }

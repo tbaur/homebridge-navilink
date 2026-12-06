@@ -190,7 +190,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     }
     readDisplayUnits() {
         const { TemperatureDisplayUnits } = this.host.hap.Characteristic;
-        const observation = this.host.observationFor(this.deviceId);
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation !== undefined) {
             return observation.scale === 'celsius'
                 ? TemperatureDisplayUnits.CELSIUS
@@ -316,7 +316,9 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     }
     restoreTargetState() {
         const { TargetHeatingCoolingState } = this.host.hap.Characteristic;
-        const observation = this.host.observationFor(this.deviceId);
+        // A restore republishes what a read would answer and sends nothing, so it
+        // may use the reading carried over a restart.
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             return;
         }
@@ -325,7 +327,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             : TargetHeatingCoolingState.OFF);
     }
     revertTargetTemperature() {
-        const observation = this.host.observationFor(this.deviceId);
+        const observation = this.host.readableObservationFor(this.deviceId);
         const native = observation === undefined ? undefined : this.readSetpoint(observation);
         if (observation === undefined || native === undefined) {
             return;
@@ -333,6 +335,12 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         this.service.updateCharacteristic(this.host.hap.Characteristic.TargetTemperature, (0, utils_1.nativeToCelsius)(native, observation.scale));
     }
     // --- Observation ------------------------------------------------------------
+    primeReadings(observation) {
+        const current = this.isCommandable(observation) ? this.readTemperature(observation) : undefined;
+        if (current !== undefined) {
+            this.publish(this.service, this.host.hap.Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(current, observation.scale));
+        }
+    }
     updateFromObservation(observation, reason) {
         const { Characteristic } = this.host.hap;
         this.publishLimits(observation);

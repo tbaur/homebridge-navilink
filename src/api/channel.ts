@@ -391,7 +391,7 @@ export function unitCountOf(description: Readonly<Record<string, unknown>> | und
 }
 
 /** The readings an appliance may or may not report, set only when it does. */
-const OPTIONAL_READINGS = [
+export const OPTIONAL_READINGS = [
   'dhwSetpoint',
   'dhwMin',
   'dhwMax',

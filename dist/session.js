@@ -165,7 +165,7 @@ class NaviLinkSession {
         if (observation === undefined) {
             return undefined;
         }
-        const maxAgeMs = this.options.statusIntervalSec * 1_000 * settings_1.STALE_OBSERVATION_INTERVALS;
+        const maxAgeMs = (0, settings_1.maxObservationAgeMs)(this.options.statusIntervalSec);
         return this.now() - observation.observedAt > maxAgeMs ? undefined : observation;
     }
     /**

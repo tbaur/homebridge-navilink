@@ -16,7 +16,7 @@
  * two versions ago".
  */
 import type { PlatformAccessory } from 'homebridge';
-import type { AccessoryContext, ResolvedAccessory } from '../types';
+import type { AccessoryContext, ChannelObservation, ResolvedAccessory } from '../types';
 import type { TemperatureScale } from './temperature';
 /**
  * The scale a cached context last recorded, if it recorded a valid one.
@@ -26,6 +26,15 @@ import type { TemperatureScale } from './temperature';
  * context.
  */
 export declare function readContextScale(value: unknown): TemperatureScale | undefined;
+/**
+ * The observation a cached context saved, if every field in it is usable.
+ *
+ * All or nothing. A partial observation would answer some reads and not
+ * others, from one frame, and a field of the wrong type would reach HomeKit
+ * as a reading. Anything this version did not write is rejected rather than
+ * repaired.
+ */
+export declare function readContextObservation(value: unknown): ChannelObservation | undefined;
 /**
  * Write fields into an accessory's persisted context.
  *

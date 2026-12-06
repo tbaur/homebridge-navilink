@@ -79,6 +79,11 @@ class NaviLinkPlatform {
     lastOutageWarnAt = 0;
     /** Appliances that went quiet while the broker stayed up, until they report again. */
     staleDevices = new Set();
+    /**
+     * Each appliance's last observation from before the restart, until its
+     * first live one. Answers reads only. See {@link readableObservationFor}.
+     */
+    carriedOver = new Map();
     constructor(log, config, api) {
         this.log = log;
         this.api = api;
@@ -134,6 +139,7 @@ class NaviLinkPlatform {
             this.log.warn(warning);
         }
         this.syncAccessories(accessories);
+        this.loadCarriedOver();
         this.openPagerDuty(devices);
         const session = new session_1.NaviLinkSession({
             log: this.log,
@@ -147,6 +153,8 @@ class NaviLinkPlatform {
             },
         });
         session.onObservation((deviceId, observation, reason) => {
+            this.carriedOver.delete(deviceId);
+            this.saveObservation(deviceId, observation);
             this.noteFault(deviceId, observation);
             this.distribute(deviceId, observation, reason);
         });
@@ -388,6 +396,57 @@ class NaviLinkPlatform {
             ? settings_1.DEFAULT_MODEL
             : `Navien ${(0, channel_1.formatFamily)(observation.family)}`;
     }
+    // --- Readings across a restart ----------------------------------------------
+    /**
+     * Pick up each appliance's observation from before the restart.
+     *
+     * Every accessory of an appliance saves the same observation, so the newest
+     * wins. One already outside the staleness window is not kept.
+     */
+    loadCarriedOver() {
+        for (const [uuid, handler] of this.handlers) {
+            const saved = (0, utils_1.readContextObservation)(this.restored.get(uuid)?.context);
+            if (saved === undefined || !this.isWithinStaleWindow(saved)) {
+                continue;
+            }
+            const held = this.carriedOver.get(handler.deviceId);
+            if (held === undefined || saved.observedAt > held.observedAt) {
+                this.carriedOver.set(handler.deviceId, saved);
+            }
+        }
+        for (const [deviceId, observation] of this.carriedOver) {
+            this.log.debug(`${this.labelFor(deviceId)}: answering reads from before the restart`);
+            for (const handler of this.handlers.values()) {
+                if (handler.deviceId === deviceId) {
+                    handler.primeFromCarriedOver(observation);
+                }
+            }
+        }
+    }
+    /**
+     * Keep an appliance's latest observation in each of its accessories.
+     *
+     * In memory only. Homebridge writes the accessory cache on a clean shutdown,
+     * so this costs no disk write per frame.
+     */
+    saveObservation(deviceId, observation) {
+        for (const [uuid, handler] of this.handlers) {
+            const accessory = handler.deviceId === deviceId ? this.restored.get(uuid) : undefined;
+            if (accessory !== undefined) {
+                (0, utils_1.updateAccessoryContext)(accessory, { lastObservation: observation });
+            }
+        }
+    }
+    /**
+     * True while an observation is young enough to present as current.
+     *
+     * The same window the session applies to a live one. An observation dated
+     * in the future means the clock moved, so its age cannot be known.
+     */
+    isWithinStaleWindow(observation) {
+        const age = Date.now() - observation.observedAt;
+        return age >= 0 && age <= (0, settings_1.maxObservationAgeMs)(this.options.statusIntervalSec);
+    }
     // --- Fan-out ----------------------------------------------------------------
     distribute(deviceId, observation, reason) {
         this.noteCloudReachable();
@@ -423,6 +482,8 @@ class NaviLinkPlatform {
         else {
             this.log.debug(describeOutage(error, { repeating: true }));
         }
+        // A restart into an outage must not keep answering from before it.
+        this.carriedOver.clear();
         for (const handler of this.handlers.values()) {
             handler.noteUnreachable(error);
         }
@@ -439,6 +500,7 @@ class NaviLinkPlatform {
             this.staleDevices.add(deviceId);
             this.log.warn(`${this.labelFor(deviceId)}: not reporting; No Response until it does`);
         }
+        this.carriedOver.delete(deviceId);
         for (const handler of this.handlers.values()) {
             if (handler.deviceId === deviceId) {
                 handler.noteUnreachable(new Error('the appliance has not reported recently'));
@@ -477,6 +539,24 @@ class NaviLinkPlatform {
     // --- AccessoryHost ----------------------------------------------------------
     observationFor(deviceId) {
         return this.disabled ? undefined : this.session?.observationFor(deviceId);
+    }
+    readableObservationFor(deviceId) {
+        if (this.disabled) {
+            return undefined;
+        }
+        const live = this.session?.observationFor(deviceId);
+        if (live !== undefined) {
+            return live;
+        }
+        const carried = this.carriedOver.get(deviceId);
+        if (carried === undefined) {
+            return undefined;
+        }
+        if (!this.isWithinStaleWindow(carried)) {
+            this.carriedOver.delete(deviceId);
+            return undefined;
+        }
+        return carried;
     }
     noteOptimisticWrite(deviceId, patch) {
         this.session?.applyOptimisticWrite(deviceId, patch);

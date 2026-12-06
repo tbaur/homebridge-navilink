@@ -22,7 +22,13 @@ import { PLUGIN_NAME } from '../../src/settings'
 import { NaviLinkSession } from '../../src/session'
 import { ControlRejectedError } from '../../src/utils'
 import { DEVICE_ID, MAC } from '../helpers/cloud'
-import { FakeAccessory, fakeHap, observation } from '../helpers/hap'
+import {
+  characteristics,
+  FakeAccessory,
+  fakeHap,
+  FakeHapStatusError,
+  observation,
+} from '../helpers/hap'
 
 jest.mock('../../src/session')
 
@@ -636,6 +642,150 @@ describe('a cloud outage', () => {
     )
     expect(built.log.calls).toContain('warn NaviLink broker closed the connection (code 1006)')
     expect(built.log.calls.some((line) => line.includes('not answering'))).toBe(false)
+  })
+})
+
+describe('readings across a restart', () => {
+  /** Three default poll intervals: the age at which a reading stops being current. */
+  const MAX_AGE_MS = 120 * 3 * 1_000
+
+  /** A Hot Water Out tile restored from a cache that saved `saved`. */
+  function restart(saved: unknown): { built: Built; accessory: FakeAccessory } {
+    const accessory = new FakeAccessory(
+      'Boiler Hot Water Out',
+      `uuid:homebridge-navilink:${DEVICE_ID}:dhwOutlet`,
+      JSON.parse(JSON.stringify({ lastObservation: saved })) as Record<string, unknown>,
+    )
+    const built = build({
+      config: config({ devices: [{ id: DEVICE_ID, name: 'Boiler', dhw: false, dhwSensors: true }] }),
+      restored: [accessory as unknown as PlatformAccessory],
+    })
+    return { built, accessory }
+  }
+
+  function readOutlet(accessory: FakeAccessory): unknown {
+    return accessory.getService('TemperatureSensor')
+      ?.getCharacteristic(characteristics.CurrentTemperature).read()
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('answers a read with the reading saved before the restart', () => {
+    // HAP-NodeJS answers the Home app's accessory list with 0 °C for a read
+    // that throws, so refusing here would show a hard freeze, not No Response.
+    const { accessory } = restart(observation({ dhwOutlet: 113, observedAt: Date.now() - 1_000 }))
+
+    expect(readOutlet(accessory)).toBe(45)
+  })
+
+  it('also puts the saved reading in the value HAP answers from its cache', () => {
+    // HAP calls the read handlers for only the first accessory-list request
+    // in any five seconds. A second controller in that window gets the cached
+    // value, which would otherwise still be the 0 °C default.
+    const { accessory } = restart(observation({ dhwOutlet: 113, observedAt: Date.now() - 1_000 }))
+
+    expect(accessory.getService('TemperatureSensor')
+      ?.lastValue(characteristics.CurrentTemperature)).toBe(45)
+  })
+
+  it('puts a switch back to the saved state when a write is refused after a restart', async () => {
+    const uuid = `uuid:homebridge-navilink:${DEVICE_ID}:power`
+    const accessory = new FakeAccessory('Boiler Power', uuid, JSON.parse(JSON.stringify({
+      lastObservation: observation({ power: true, observedAt: Date.now() - 1_000 }),
+    })) as Record<string, unknown>)
+    build({
+      config: config({
+        devices: [{ id: DEVICE_ID, name: 'Boiler', dhw: false, power: true }],
+        options: { readOnly: true },
+      }),
+      restored: [accessory as unknown as PlatformAccessory],
+    })
+    const on = accessory.getService('Switch')?.getCharacteristic(characteristics.On)
+
+    await on?.write(false)
+
+    // Left alone, the tile would show off while the appliance is still on.
+    expect(accessory.getService('Switch')?.lastValue(characteristics.On)).toBe(true)
+  })
+
+  it('refuses a write while only the saved reading is known', async () => {
+    const { built } = restart(observation({ observedAt: Date.now() - 1_000 }))
+
+    expect(built.platform.observationFor(DEVICE_ID)).toBeUndefined()
+    await expect(built.platform.control(DEVICE_ID).setDomesticHotWaterSetpoint(120))
+      .rejects.toThrow(ControlRejectedError)
+    expect(built.session().publishControl).not.toHaveBeenCalled()
+  })
+
+  it('ignores a saved reading that was already too old at the restart', () => {
+    const { accessory } = restart(observation({ observedAt: Date.now() - MAX_AGE_MS - 1_000 }))
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('stops answering from the saved reading once it ages past the window', () => {
+    const savedAt = Date.now() - 1_000
+    const { accessory } = restart(observation({ observedAt: savedAt }))
+    expect(readOutlet(accessory)).toBe(31.1)
+
+    jest.spyOn(Date, 'now').mockReturnValue(savedAt + MAX_AGE_MS + 1)
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('ignores a saved reading dated in the future, whose age cannot be known', () => {
+    const { accessory } = restart(observation({ observedAt: Date.now() + 60_000 }))
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('ignores a saved reading that is not a whole observation', () => {
+    const { accessory } = restart({ dhwOutlet: 113, observedAt: Date.now() })
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('hands over to the first live frame and never falls back after it', () => {
+    const { built, accessory } = restart(observation({ observedAt: Date.now() - 1_000 }))
+
+    built.session().observationFor.mockReturnValue(observation({ dhwOutlet: 122 }))
+    built.session().emitObservation(DEVICE_ID, observation({ dhwOutlet: 122 }))
+    expect(readOutlet(accessory)).toBe(50)
+
+    // The live reading has since gone stale. The one from before the restart
+    // is older still, so it must not come back.
+    built.session().observationFor.mockReturnValue(undefined)
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('drops the saved reading when the cloud cannot be reached', () => {
+    const { built, accessory } = restart(observation({ observedAt: Date.now() - 1_000 }))
+
+    built.session().emitUnreachable(new Error('socket hang up'))
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('drops the saved reading when the appliance goes quiet', () => {
+    const { built, accessory } = restart(observation({ observedAt: Date.now() - 1_000 }))
+
+    built.session().emitStale(DEVICE_ID)
+
+    expect(() => readOutlet(accessory)).toThrow(FakeHapStatusError)
+  })
+
+  it('saves each live observation on every accessory of that appliance', () => {
+    const built = build()
+    const live = observation({ dhwOutlet: 118 })
+
+    built.session().emitObservation(DEVICE_ID, live)
+
+    expect(built.api.registered).toHaveLength(2)
+    for (const accessory of built.api.registered) {
+      expect(accessory.context.lastObservation).toEqual(live)
+    }
   })
 })
 

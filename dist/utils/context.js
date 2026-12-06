@@ -18,9 +18,11 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.readContextScale = readContextScale;
+exports.readContextObservation = readContextObservation;
 exports.updateAccessoryContext = updateAccessoryContext;
 exports.parseAccessoryContext = parseAccessoryContext;
 exports.bindAccessoryContext = bindAccessoryContext;
+const channel_1 = require("../api/channel");
 const settings_1 = require("../settings");
 const types_1 = require("../types");
 const records_1 = require("./records");
@@ -35,6 +37,94 @@ const serial_1 = require("./serial");
 function readContextScale(value) {
     const scale = (0, records_1.asRecord)(value)?.scale;
     return scale === 'celsius' || scale === 'fahrenheit' ? scale : undefined;
+}
+/**
+ * The observation a cached context saved, if every field in it is usable.
+ *
+ * All or nothing. A partial observation would answer some reads and not
+ * others, from one frame, and a field of the wrong type would reach HomeKit
+ * as a reading. Anything this version did not write is rejected rather than
+ * repaired.
+ */
+function readContextObservation(value) {
+    const saved = (0, records_1.asRecord)((0, records_1.asRecord)(value)?.lastObservation);
+    if (saved === undefined) {
+        return undefined;
+    }
+    const { channelNumber, unitCount, observedAt } = saved;
+    const scale = readContextScale(saved);
+    const family = readFamily(saved.family);
+    const readings = readUnitReadings(saved.readings);
+    const flags = readFlags(saved);
+    if (!isPositiveInteger(channelNumber)
+        || !isPositiveInteger(unitCount)
+        || typeof observedAt !== 'number'
+        || !Number.isFinite(observedAt)
+        || scale === undefined
+        || family === undefined
+        || readings === undefined
+        || flags === undefined) {
+        return undefined;
+    }
+    const observation = {
+        channelNumber,
+        family,
+        scale,
+        unitCount,
+        ...flags,
+        readings,
+        observedAt,
+    };
+    for (const key of channel_1.OPTIONAL_READINGS) {
+        const reading = saved[key];
+        if (reading === undefined) {
+            continue;
+        }
+        if (typeof reading !== 'number' || !Number.isFinite(reading)) {
+            return undefined;
+        }
+        observation[key] = reading;
+    }
+    return observation;
+}
+/** The boolean fields of a saved observation, or undefined if any is missing. */
+function readFlags(saved) {
+    const { power, heating, heatingActive, heatingSupported, recirculationEquipped, recirculationOn, } = saved;
+    if (typeof power !== 'boolean'
+        || typeof heating !== 'boolean'
+        || typeof heatingActive !== 'boolean'
+        || typeof heatingSupported !== 'boolean'
+        || typeof recirculationEquipped !== 'boolean'
+        || typeof recirculationOn !== 'boolean') {
+        return undefined;
+    }
+    return { power, heating, heatingActive, heatingSupported, recirculationEquipped, recirculationOn };
+}
+function readFamily(value) {
+    return types_1.APPLIANCE_FAMILIES.find((family) => family === value);
+}
+function readUnitReadings(value) {
+    const saved = (0, records_1.asRecord)(value);
+    const errorCode = saved?.errorCode;
+    const subErrorCode = saved?.subErrorCode;
+    if (!isInteger(errorCode) || !isInteger(subErrorCode)) {
+        return undefined;
+    }
+    const readings = { errorCode, subErrorCode };
+    const controllerVersion = saved?.controllerVersion;
+    if (controllerVersion !== undefined) {
+        if (!isInteger(controllerVersion)) {
+            return undefined;
+        }
+        readings.controllerVersion = controllerVersion;
+    }
+    return readings;
+}
+function isInteger(value) {
+    return typeof value === 'number' && Number.isInteger(value);
+}
+function isPositiveInteger(value) {
+    return isInteger(value) && value >= 1;
 }
 /**
  * Write fields into an accessory's persisted context.

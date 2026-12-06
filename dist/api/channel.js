@@ -24,6 +24,7 @@
  * {@link hasDomesticHotWater} for `DHWUse`.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.OPTIONAL_READINGS = void 0;
 exports.isFlagOn = isFlagOn;
 exports.parseChannelInfo = parseChannelInfo;
 exports.parseChannelStatus = parseChannelStatus;
@@ -343,7 +344,7 @@ function unitCountOf(description) {
     return clampUnitCount((0, records_1.readInteger)(description?.unitCount));
 }
 /** The readings an appliance may or may not report, set only when it does. */
-const OPTIONAL_READINGS = [
+exports.OPTIONAL_READINGS = [
     'dhwSetpoint',
     'dhwMin',
     'dhwMax',
@@ -366,7 +367,7 @@ const OPTIONAL_READINGS = [
  * what the appliance actually reported.
  */
 function assignDefined(target, values) {
-    for (const key of OPTIONAL_READINGS) {
+    for (const key of exports.OPTIONAL_READINGS) {
         const value = values[key];
         if (value !== undefined) {
             target[key] = value;

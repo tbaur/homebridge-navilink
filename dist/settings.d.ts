@@ -233,6 +233,8 @@ export declare const SETPOINT_COALESCE_MS = 800;
  * Three missed status intervals, computed at runtime from the configured one.
  */
 export declare const STALE_OBSERVATION_INTERVALS = 3;
+/** The age at which an observation stops counting as current, in ms. */
+export declare function maxObservationAgeMs(statusIntervalSec: number): number;
 /** Lowest channel number on a gateway. */
 export declare const MIN_CHANNEL = 1;
 /**

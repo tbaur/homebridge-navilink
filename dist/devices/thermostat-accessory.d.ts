@@ -125,6 +125,7 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     private flushSetpoint;
     private restoreTargetState;
     private revertTargetTemperature;
+    protected primeReadings(observation: ChannelObservation): void;
     protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
     /** True while a write is in flight, so a stale frame cannot undo it. */
     private isSettling;

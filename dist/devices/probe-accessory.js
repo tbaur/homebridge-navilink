@@ -68,7 +68,7 @@ class ProbeAccessory extends base_accessory_1.BaseAccessory {
             .onGet(() => this.readNative() !== undefined);
     }
     readNative() {
-        const observation = this.host.observationFor(this.deviceId);
+        const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             return undefined;
         }
@@ -82,6 +82,12 @@ class ProbeAccessory extends base_accessory_1.BaseAccessory {
             throw this.communicationFailure();
         }
         return (0, utils_1.nativeToCelsius)(native, observation.scale);
+    }
+    primeReadings(observation) {
+        const value = observation[FIELD_BY_KIND[this.kind]];
+        if (typeof value === 'number') {
+            this.publish(this.service, this.host.hap.Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(value, observation.scale));
+        }
     }
     updateFromObservation(observation, _reason) {
         const { Characteristic } = this.host.hap;

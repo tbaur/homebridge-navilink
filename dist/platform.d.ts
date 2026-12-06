@@ -60,6 +60,11 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     private lastOutageWarnAt;
     /** Appliances that went quiet while the broker stayed up, until they report again. */
     private readonly staleDevices;
+    /**
+     * Each appliance's last observation from before the restart, until its
+     * first live one. Answers reads only. See {@link readableObservationFor}.
+     */
+    private readonly carriedOver;
     constructor(log: Logging, config: PlatformConfig, api: API);
     get hap(): API['hap'];
     get isReadOnly(): boolean;
@@ -112,6 +117,27 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
      */
     private uuidFor;
     private modelFor;
+    /**
+     * Pick up each appliance's observation from before the restart.
+     *
+     * Every accessory of an appliance saves the same observation, so the newest
+     * wins. One already outside the staleness window is not kept.
+     */
+    private loadCarriedOver;
+    /**
+     * Keep an appliance's latest observation in each of its accessories.
+     *
+     * In memory only. Homebridge writes the accessory cache on a clean shutdown,
+     * so this costs no disk write per frame.
+     */
+    private saveObservation;
+    /**
+     * True while an observation is young enough to present as current.
+     *
+     * The same window the session applies to a live one. An observation dated
+     * in the future means the clock moved, so its age cannot be known.
+     */
+    private isWithinStaleWindow;
     private distribute;
     /**
      * The cloud has stopped answering.
@@ -143,6 +169,7 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
      */
     private noteCloudReachable;
     observationFor(deviceId: string): ChannelObservation | undefined;
+    readableObservationFor(deviceId: string): ChannelObservation | undefined;
     noteOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void;
     /**
      * The commands an accessory may issue, with this plugin's rules applied.

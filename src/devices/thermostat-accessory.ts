@@ -259,7 +259,7 @@ export abstract class ThermostatAccessory extends BaseAccessory {
 
   private readDisplayUnits(): CharacteristicValue {
     const { TemperatureDisplayUnits } = this.host.hap.Characteristic
-    const observation = this.host.observationFor(this.deviceId)
+    const observation = this.host.readableObservationFor(this.deviceId)
     if (observation !== undefined) {
       return observation.scale === 'celsius'
         ? TemperatureDisplayUnits.CELSIUS
@@ -399,7 +399,9 @@ export abstract class ThermostatAccessory extends BaseAccessory {
 
   private restoreTargetState(): void {
     const { TargetHeatingCoolingState } = this.host.hap.Characteristic
-    const observation = this.host.observationFor(this.deviceId)
+    // A restore republishes what a read would answer and sends nothing, so it
+    // may use the reading carried over a restart.
+    const observation = this.host.readableObservationFor(this.deviceId)
     if (observation === undefined) {
       return
     }
@@ -412,7 +414,7 @@ export abstract class ThermostatAccessory extends BaseAccessory {
   }
 
   private revertTargetTemperature(): void {
-    const observation = this.host.observationFor(this.deviceId)
+    const observation = this.host.readableObservationFor(this.deviceId)
     const native = observation === undefined ? undefined : this.readSetpoint(observation)
     if (observation === undefined || native === undefined) {
       return
@@ -424,6 +426,17 @@ export abstract class ThermostatAccessory extends BaseAccessory {
   }
 
   // --- Observation ------------------------------------------------------------
+
+  protected override primeReadings(observation: ChannelObservation): void {
+    const current = this.isCommandable(observation) ? this.readTemperature(observation) : undefined
+    if (current !== undefined) {
+      this.publish(
+        this.service,
+        this.host.hap.Characteristic.CurrentTemperature,
+        nativeToCelsius(current, observation.scale),
+      )
+    }
+  }
 
   protected override updateFromObservation(
     observation: ChannelObservation,
