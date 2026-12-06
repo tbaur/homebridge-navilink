@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/tbaur/homebridge-navilink/compare/v1.2.0...v1.2.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* show the last reading after a restart instead of 32 °F ([#67](https://github.com/tbaur/homebridge-navilink/issues/67)) ([736e578](https://github.com/tbaur/homebridge-navilink/commit/736e578a9903fe228657142e4928765bd051efdb))
+
 ## [1.2.0](https://github.com/tbaur/homebridge-navilink/compare/v1.1.4...v1.2.0) (2026-12-05)
 
 
