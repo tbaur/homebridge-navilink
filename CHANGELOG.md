@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.5](https://github.com/tbaur/homebridge-navilink/compare/v1.2.4...v1.2.5) (2026-12-06)
+
+
+### Bug Fixes
+
+* show real water temperatures instead of 32 °F or No Response ([#77](https://github.com/tbaur/homebridge-navilink/issues/77)) ([95e07ea](https://github.com/tbaur/homebridge-navilink/commit/95e07ea5af81d3f002ff98fe369e249795e0eb0e))
+
 ## [1.2.4](https://github.com/tbaur/homebridge-navilink/compare/v1.2.3...v1.2.4) (2026-12-06)
 
 
