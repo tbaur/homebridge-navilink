@@ -11,7 +11,7 @@
  * The store writer is the copied module. This file decides which conditions
  * are worth a page. A fault signal is the appliance's name from config. A
  * fault still in the store under a name that is no longer configured is
- * cleared from the store itself, so this plugin keeps no list of its own.
+ * resolved by the module's clearExcept, so this plugin keeps no list of its own.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.NaviLinkSignals = exports.SIGNAL_AUTH_FAILED = exports.PAGERDUTY_STARTUP_LOG = void 0;
@@ -81,7 +81,8 @@ class NaviLinkSignals {
      * Clear fault signals whose names are no longer configured.
      *
      * Does not write the current appliances: their fault state is not known
-     * until a status frame arrives.
+     * until a status frame arrives. The list comes from config, so an empty one
+     * means no appliance is configured, and every fault row is resolved.
      */
     syncDevices(devices) {
         this.unassigned.clear();
@@ -95,17 +96,8 @@ class NaviLinkSignals {
                 this.warnTaken(device.name);
             }
         }
-        const current = new Set(this.signalFor.values());
-        for (const row of this.listedSignals()) {
-            if (!row.signal.startsWith(FAULT_PREFIX) || !row.active || current.has(row.signal)) {
-                continue;
-            }
-            this.writer.write(row.signal, {
-                active: false,
-                severity: 'critical',
-                summary: row.summary.length > 0 ? row.summary : FAULT_SUMMARY_FALLBACK,
-            });
-        }
+        // Sign-in decides auth-failed, so it is always kept.
+        this.writer.clearExcept([...this.signalFor.values(), exports.SIGNAL_AUTH_FAILED]);
     }
     /**
      * Resolve every active signal.
@@ -115,16 +107,7 @@ class NaviLinkSignals {
      * open again.
      */
     clearActive() {
-        for (const row of this.listedSignals()) {
-            if (!row.active) {
-                continue;
-            }
-            this.writer.write(row.signal, {
-                active: false,
-                severity: row.severity,
-                summary: row.summary.length > 0 ? row.summary : FAULT_SUMMARY_FALLBACK,
-            });
-        }
+        this.writer.clearExcept([]);
     }
     /** Record whether this appliance's latest status frame has an error code. */
     setFault(deviceId, name, isActive) {
@@ -155,15 +138,6 @@ class NaviLinkSignals {
     /** Close the store. Does not clear any signal. */
     close() {
         this.writer.close();
-    }
-    listedSignals() {
-        try {
-            return this.writer.list();
-        }
-        catch {
-            this.warnOnce('PagerDuty signals could not be read; removed appliances will not be cleared this start');
-            return [];
-        }
     }
     warnUnusable(name) {
         this.warnOnce(`PagerDuty fault signal skipped for ${(0, validators_1.forLog)(name)}; the name has no usable characters`);

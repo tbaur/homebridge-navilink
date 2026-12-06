@@ -15,7 +15,7 @@ import {
   NaviLinkSignals,
   SIGNAL_AUTH_FAILED,
 } from '../../src/navilink-signals'
-import type { ListedSignal } from '../../src/navilink-signals'
+import type { SignalWriter } from '../../src/navilink-signals'
 import type { SignalState } from '../../src/pagerduty-signals'
 
 const AUTH_SUMMARY =
@@ -25,30 +25,31 @@ const BOILER_ID = 'a1b2c3d4e5f6:1'
 const HEATER_ID = 'a1b2c3d4e5f6:2'
 const OTHER_GATEWAY_ID = 'b1b2c3d4e5f6:1'
 
-class MemoryWriter {
+class MemoryWriter implements SignalWriter {
   readonly writes: { signal: string; state: SignalState }[] = []
 
-  readonly known = new Map<string, ListedSignal>()
+  /** The latest state of each signal, as the store holds it. */
+  readonly known = new Map<string, SignalState>()
+
+  /** The names passed to each clearExcept call, sorted. */
+  readonly kept: string[][] = []
 
   closed = false
 
-  failList = false
-
   write(signal: string, state: SignalState): void {
-    this.known.set(signal, {
-      signal,
-      active: state.active,
-      severity: state.severity,
-      summary: state.summary,
-    })
+    this.known.set(signal, { ...state })
     this.writes.push({ signal, state: { ...state } })
   }
 
-  list(): readonly ListedSignal[] {
-    if (this.failList) {
-      throw new Error('store locked')
+  /** Resolves every active signal that is not listed, as the store writer does. */
+  clearExcept(signals: Iterable<string>): void {
+    const keep = new Set(signals)
+    this.kept.push([...keep].sort())
+    for (const [signal, state] of [...this.known]) {
+      if (state.active && !keep.has(signal)) {
+        this.write(signal, { ...state, active: false })
+      }
     }
-    return [...this.known.values()]
   }
 
   close(): void {
@@ -195,21 +196,14 @@ describe('NaviLinkSignals', () => {
     ])
   })
 
-  it('warns once when the store cannot be read, and does not clear from it', () => {
-    writer.failList = true
-    writer.write('fault.heater', {
-      active: true,
-      severity: 'critical',
-      summary: 'Navien Heater is reporting a fault',
-    })
-    writer.writes.length = 0
+  it('names every configured fault signal and auth-failed to clearExcept, and nothing else', () => {
+    signals.syncDevices([
+      { id: BOILER_ID, name: 'Boiler' },
+      { id: HEATER_ID, name: 'Heater' },
+      { id: OTHER_GATEWAY_ID, name: '!!!' },
+    ])
 
-    signals.syncDevices([{ id: BOILER_ID, name: 'Boiler' }])
-    signals.syncDevices([{ id: BOILER_ID, name: 'Boiler' }])
-
-    expect(writer.writes).toEqual([])
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'))
+    expect(writer.kept).toEqual([[SIGNAL_AUTH_FAILED, 'fault.boiler', 'fault.heater']])
   })
 
   it('warns once when an appliance name cannot be a signal', () => {
@@ -229,6 +223,7 @@ describe('NaviLinkSignals', () => {
 
     signals.clearActive()
 
+    expect(writer.kept).toEqual([[]])
     expect(writer.writes).toEqual([
       {
         signal: 'fault.boiler',

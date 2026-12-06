@@ -116,18 +116,24 @@ describeWithSqlite('PagerDutySignals', () => {
     }
   })
 
-  it('lists nothing and creates nothing before the first write', () => {
-    expect(signals.list()).toEqual([])
+  it('clearExcept creates nothing before the first write', () => {
+    signals.clearExcept([])
+
     expect(existsSync(storeDir())).toBe(false)
   })
 
-  it('lists this plugin\'s rows and not another plugin\'s', () => {
+  it('clearExcept resolves, after a restart, this plugin\'s active rows that are not listed, and not another plugin\'s', () => {
     signals.write('fault.boiler', {
       active: true,
       severity: 'critical',
       summary: 'Navien Boiler is reporting a fault',
     })
-    signals.write('auth-failed', { active: false, severity: 'error', summary: 'Sign-in rejected' })
+    signals.write('fault.heater', {
+      active: true,
+      severity: 'critical',
+      summary: 'Navien Heater is reporting a fault',
+    })
+    signals.close()
     const other = new PagerDutySignals({
       plugin: 'homebridge-other',
       storagePath,
@@ -136,9 +142,14 @@ describeWithSqlite('PagerDutySignals', () => {
     other.write('fault.other', { active: true, severity: 'critical', summary: 'Other' })
     other.close()
 
-    expect(signals.list()).toEqual([
-      { signal: 'auth-failed', active: false, severity: 'error', summary: 'Sign-in rejected' },
-      { signal: 'fault.boiler', active: true, severity: 'critical', summary: 'Navien Boiler is reporting a fault' },
+    signals = new PagerDutySignals({ plugin: PLUGIN, storagePath, log: { warn } })
+    signals.clearExcept(['fault.boiler', 'auth-failed'])
+
+    expect(readRows().map((row) => `${row.plugin} ${row.signal} ${row.active}`)).toEqual([
+      'homebridge-navilink fault.boiler 1',
+      'homebridge-navilink fault.heater 0',
+      'homebridge-other fault.other 1',
     ])
+    expect(warn).not.toHaveBeenCalled()
   })
 })

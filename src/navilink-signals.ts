@@ -10,12 +10,12 @@
  * The store writer is the copied module. This file decides which conditions
  * are worth a page. A fault signal is the appliance's name from config. A
  * fault still in the store under a name that is no longer configured is
- * cleared from the store itself, so this plugin keeps no list of its own.
+ * resolved by the module's clearExcept, so this plugin keeps no list of its own.
  */
 
 import { parseDeviceId } from './api/identity'
 import { PagerDutySignals } from './pagerduty-signals'
-import type { PagerDutySignalsOptions, SignalSeverity, SignalState } from './pagerduty-signals'
+import type { PagerDutySignalsOptions, SignalState } from './pagerduty-signals'
 import { forLog } from './utils/validators'
 
 /** Logged once, with the pattern rather than each appliance name. */
@@ -36,18 +36,10 @@ const FAULT_PREFIX = 'fault.'
 
 const MAX_SLUG_LENGTH = MAX_SIGNAL_LENGTH - FAULT_PREFIX.length
 
-/** One row this plugin has already written. */
-export interface ListedSignal {
-  signal: string
-  active: boolean
-  severity: SignalSeverity
-  summary: string
-}
-
 /** The subset of the store writer this class uses. */
 export interface SignalWriter {
   write(signal: string, state: SignalState): void
-  list(): readonly ListedSignal[]
+  clearExcept(signals: Iterable<string>): void
   close(): void
 }
 
@@ -113,7 +105,8 @@ export class NaviLinkSignals {
    * Clear fault signals whose names are no longer configured.
    *
    * Does not write the current appliances: their fault state is not known
-   * until a status frame arrives.
+   * until a status frame arrives. The list comes from config, so an empty one
+   * means no appliance is configured, and every fault row is resolved.
    */
   syncDevices(devices: readonly { id: string; name: string }[]): void {
     this.unassigned.clear()
@@ -126,17 +119,8 @@ export class NaviLinkSignals {
         this.warnTaken(device.name)
       }
     }
-    const current = new Set(this.signalFor.values())
-    for (const row of this.listedSignals()) {
-      if (!row.signal.startsWith(FAULT_PREFIX) || !row.active || current.has(row.signal)) {
-        continue
-      }
-      this.writer.write(row.signal, {
-        active: false,
-        severity: 'critical',
-        summary: row.summary.length > 0 ? row.summary : FAULT_SUMMARY_FALLBACK,
-      })
-    }
+    // Sign-in decides auth-failed, so it is always kept.
+    this.writer.clearExcept([...this.signalFor.values(), SIGNAL_AUTH_FAILED])
   }
 
   /**
@@ -147,16 +131,7 @@ export class NaviLinkSignals {
    * open again.
    */
   clearActive(): void {
-    for (const row of this.listedSignals()) {
-      if (!row.active) {
-        continue
-      }
-      this.writer.write(row.signal, {
-        active: false,
-        severity: row.severity,
-        summary: row.summary.length > 0 ? row.summary : FAULT_SUMMARY_FALLBACK,
-      })
-    }
+    this.writer.clearExcept([])
   }
 
   /** Record whether this appliance's latest status frame has an error code. */
@@ -190,17 +165,6 @@ export class NaviLinkSignals {
   /** Close the store. Does not clear any signal. */
   close(): void {
     this.writer.close()
-  }
-
-  private listedSignals(): readonly ListedSignal[] {
-    try {
-      return this.writer.list()
-    } catch {
-      this.warnOnce(
-        'PagerDuty signals could not be read; removed appliances will not be cleared this start',
-      )
-      return []
-    }
   }
 
   private warnUnusable(name: string): void {
