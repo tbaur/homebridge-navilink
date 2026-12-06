@@ -12,6 +12,7 @@ export * from './fault-accessory';
 export * from './heating-accessory';
 export * from './host';
 export * from './power-accessory';
+export * from './press-hold';
 export * from './probe-accessory';
 export * from './recirculation-accessory';
 export * from './thermostat-accessory';

@@ -28,6 +28,7 @@ __exportStar(require("./fault-accessory"), exports);
 __exportStar(require("./heating-accessory"), exports);
 __exportStar(require("./host"), exports);
 __exportStar(require("./power-accessory"), exports);
+__exportStar(require("./press-hold"), exports);
 __exportStar(require("./probe-accessory"), exports);
 __exportStar(require("./recirculation-accessory"), exports);
 __exportStar(require("./thermostat-accessory"), exports);

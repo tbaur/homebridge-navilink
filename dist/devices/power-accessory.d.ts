@@ -16,6 +16,10 @@
  * it is not, on its own, a decision that a scene should be able to shut the
  * heating down. The two are separated because one of them is recoverable from
  * a phone and the other is recoverable from a cold house.
+ *
+ * The appliance's first status frame after a command has been seen still
+ * carrying the state from before it, so a press holds the tile for a few
+ * seconds. See `press-hold.ts`.
  */
 import type { ChannelObservation, RefreshReason } from '../types';
 import { BaseAccessory } from './base-accessory';
@@ -24,9 +28,13 @@ import type { AccessoryInit } from './host';
 export declare class PowerAccessory extends BaseAccessory {
     private readonly service;
     private hasExplainedGuard;
+    /** A press the appliance has not confirmed yet. */
+    private readonly hold;
     constructor(init: AccessoryInit);
+    private readOn;
     private writeOn;
-    protected updateFromObservation(observation: ChannelObservation, _reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
+    stop(): void;
     private restore;
     private explainGuard;
 }

@@ -16,7 +16,7 @@ import { FaultAccessory } from '../../src/devices/fault-accessory'
 import { PowerAccessory } from '../../src/devices/power-accessory'
 import { ProbeAccessory } from '../../src/devices/probe-accessory'
 import { RecirculationAccessory } from '../../src/devices/recirculation-accessory'
-import { RECIRCULATION_SETTLE_MS } from '../../src/settings'
+import { SWITCH_SETTLE_MS } from '../../src/settings'
 import { ControlRejectedError } from '../../src/utils'
 import {
   characteristics,
@@ -129,6 +129,74 @@ describe('the power switch', () => {
     const after = on.updates.length
     accessory.applyObservation(observation({ power: false }), 'push')
     expect(on.updates).toHaveLength(after)
+  })
+
+  describe('right after a press', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    /** Switch the appliance on, then deliver a first frame that still says off. */
+    async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: PowerAccessory }> {
+      const { built, accessory } = build({ observation: observation({ power: false }) })
+      built.loopback(accessory)
+      await built.service('Switch').getCharacteristic(characteristics.On).write(true)
+      await settle()
+      const stale = observation({ power: false })
+      built.setObservation(stale)
+      accessory.applyObservation(stale, 'push')
+      return { built, accessory }
+    }
+
+    it('holds the tile through a frame still showing the state from before it', async () => {
+      const { built } = await pressThenStaleFrame()
+      const on = built.service('Switch').getCharacteristic(characteristics.On)
+
+      expect(on.updates).not.toContain(false)
+      expect(on.read()).toBe(true)
+    })
+
+    it('ends the hold on the first frame that agrees', async () => {
+      const { built, accessory } = await pressThenStaleFrame()
+
+      accessory.applyObservation(observation({ power: true }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+
+      accessory.applyObservation(observation({ power: false }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+    })
+
+    it('shows what the appliance last said once the window passes without agreement', async () => {
+      const { built } = await pressThenStaleFrame()
+
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS)
+
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+    })
+
+    it('holds nothing when the power-off guard refuses the press', async () => {
+      const { built, accessory } = build()
+      built.failNextControl(new ControlRejectedError('switching the appliance off from HomeKit is disabled'))
+      await built.service('Switch').getCharacteristic(characteristics.On).write(false)
+      await settle()
+
+      accessory.applyObservation(observation({ power: true }), 'push')
+
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+      expect(jest.getTimerCount()).toBe(0)
+    })
+
+    it('leaves no timer behind when the accessory stops', async () => {
+      const { accessory } = await pressThenStaleFrame()
+
+      accessory.stop()
+
+      expect(jest.getTimerCount()).toBe(0)
+    })
   })
 })
 
@@ -277,7 +345,7 @@ describe('the recirculation switch', () => {
       // A press that did nothing must still show as nothing.
       const { built } = await pressThenStaleFrame()
 
-      jest.advanceTimersByTime(RECIRCULATION_SETTLE_MS)
+      jest.advanceTimersByTime(SWITCH_SETTLE_MS)
 
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
       expect(on(built).read()).toBe(false)

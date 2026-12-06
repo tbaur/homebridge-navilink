@@ -22,11 +22,8 @@
  * ## A press holds the tile until the appliance agrees
  *
  * The appliance's first status frame after a command has been seen still
- * carrying the state from before it. Reporting that would flick the tile back
- * for a second or two. So for {@link RECIRCULATION_SETTLE_MS} after a press,
- * a frame that disagrees with it is not shown, and the first frame that
- * agrees ends the hold. If none agrees in time, the tile shows what the
- * appliance last said.
+ * carrying the state from before it, so a press holds the tile for a few
+ * seconds. See `press-hold.ts`.
  *
  * ## It disables itself on hardware that has no pump
  *
@@ -45,16 +42,13 @@ export declare class RecirculationAccessory extends BaseAccessory {
     /** Undefined until the first frame says whether a pump is fitted. */
     private isEquipped;
     private hasWarnedNotEquipped;
-    /** A press the appliance has not confirmed yet. See the file header. */
-    private pending;
+    /** A press the appliance has not confirmed yet. */
+    private readonly hold;
     constructor(init: AccessoryInit);
     private readOn;
     private writeOn;
     protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
     stop(): void;
-    /** Hold the tile at a press until the appliance agrees or the window ends. */
-    private holdUntilConfirmed;
-    private endHold;
     /** Fitted state from a live frame, or from the last observation if none yet. */
     private equippedState;
     private restore;

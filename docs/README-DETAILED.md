@@ -82,6 +82,8 @@ The appliance's own power state.
 
 Switching it **on** works. Switching it **off** is refused unless `options.allowPowerOff` is on. The first refusal logs `power-off disabled (allowPowerOff is off)`. The guard exists because "turn off the water heater", said to Siri or swept up by a scene that turns everything off, would stop central heating in a house that may be empty and freezing.
 
+Like the recirculation switch, it holds where you put it for up to 10 seconds after a press, until a status frame confirms the change.
+
 ### Recirculation switch (`recirculation`)
 
 Starts the on-demand hot water recirculation pump, so hot water reaches a distant tap without running it first. The appliance runs the pump for a fixed period and then stops; the tile turns itself off when that happens.

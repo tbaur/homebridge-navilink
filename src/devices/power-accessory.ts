@@ -16,6 +16,10 @@
  * it is not, on its own, a decision that a scene should be able to shut the
  * heating down. The two are separated because one of them is recoverable from
  * a phone and the other is recoverable from a cold house.
+ *
+ * The appliance's first status frame after a command has been seen still
+ * carrying the state from before it, so a press holds the tile for a few
+ * seconds. See `press-hold.ts`.
  */
 
 import type { CharacteristicValue, Service } from 'homebridge'
@@ -24,12 +28,16 @@ import type { ChannelObservation, RefreshReason } from '../types'
 import { ControlRejectedError, describeError, forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
+import { PressHold } from './press-hold'
 
 /** Appliance power, as a HomeKit switch. */
 export class PowerAccessory extends BaseAccessory {
   private readonly service: Service
 
   private hasExplainedGuard = false
+
+  /** A press the appliance has not confirmed yet. */
+  private readonly hold = new PressHold(() => this.restore())
 
   constructor(init: AccessoryInit) {
     super(init)
@@ -38,8 +46,13 @@ export class PowerAccessory extends BaseAccessory {
     this.service.setCharacteristic(Characteristic.Name, this.displayName)
     this.service
       .getCharacteristic(Characteristic.On)
-      .onGet(() => this.requireObservedState().power)
+      .onGet(() => this.readOn())
       .onSet(async (value) => this.writeOn(value))
+  }
+
+  private readOn(): CharacteristicValue {
+    const observation = this.requireObservedState()
+    return this.hold.value ?? observation.power
   }
 
   private async writeOn(value: CharacteristicValue): Promise<void> {
@@ -55,12 +68,16 @@ export class PowerAccessory extends BaseAccessory {
       )
       return
     }
+    // Held from before the command leaves, because the stale frame can
+    // arrive while the send is still in flight.
+    this.hold.start(wantOn)
     await this.completeWithinBudget('power change', async () => {
       try {
         await this.host.control(this.deviceId).setPower(wantOn)
         this.host.noteOptimisticWrite(this.deviceId, { power: wantOn })
         this.logAction(wantOn ? 'POWER ON' : 'POWER OFF')
       } catch (error) {
+        this.hold.end()
         if (error instanceof ControlRejectedError) {
           this.explainGuard(error)
         } else {
@@ -73,9 +90,17 @@ export class PowerAccessory extends BaseAccessory {
 
   protected override updateFromObservation(
     observation: ChannelObservation,
-    _reason: RefreshReason,
+    reason: RefreshReason,
   ): void {
+    if (!this.hold.accepts(observation.power, reason)) {
+      return
+    }
     this.publish(this.service, this.host.hap.Characteristic.On, observation.power)
+  }
+
+  override stop(): void {
+    this.hold.end()
+    super.stop()
   }
 
   private restore(): void {

@@ -22,11 +22,8 @@
  * ## A press holds the tile until the appliance agrees
  *
  * The appliance's first status frame after a command has been seen still
- * carrying the state from before it. Reporting that would flick the tile back
- * for a second or two. So for {@link RECIRCULATION_SETTLE_MS} after a press,
- * a frame that disagrees with it is not shown, and the first frame that
- * agrees ends the hold. If none agrees in time, the tile shows what the
- * appliance last said.
+ * carrying the state from before it, so a press holds the tile for a few
+ * seconds. See `press-hold.ts`.
  *
  * ## It disables itself on hardware that has no pump
  *
@@ -39,11 +36,11 @@
 
 import type { CharacteristicValue, Service } from 'homebridge'
 
-import { RECIRCULATION_SETTLE_MS } from '../settings'
 import type { ChannelObservation, RefreshReason } from '../types'
 import { describeError, forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
+import { PressHold } from './press-hold'
 
 /** Hot water recirculation, as a HomeKit switch. */
 export class RecirculationAccessory extends BaseAccessory {
@@ -54,8 +51,8 @@ export class RecirculationAccessory extends BaseAccessory {
 
   private hasWarnedNotEquipped = false
 
-  /** A press the appliance has not confirmed yet. See the file header. */
-  private pending: { on: boolean; timer: ReturnType<typeof setTimeout> } | undefined
+  /** A press the appliance has not confirmed yet. */
+  private readonly hold = new PressHold(() => this.restore())
 
   constructor(init: AccessoryInit) {
     super(init)
@@ -75,7 +72,7 @@ export class RecirculationAccessory extends BaseAccessory {
       // truthful answer and the one that prompts someone to look.
       throw this.communicationFailure()
     }
-    return this.pending?.on ?? observation.recirculationOn
+    return this.hold.value ?? observation.recirculationOn
   }
 
   private async writeOn(value: CharacteristicValue): Promise<void> {
@@ -96,14 +93,14 @@ export class RecirculationAccessory extends BaseAccessory {
     }
     // Held from before the command leaves, because the stale frame can
     // arrive while the send is still in flight.
-    this.holdUntilConfirmed(wantOn)
+    this.hold.start(wantOn)
     await this.completeWithinBudget('recirculation', async () => {
       try {
         await this.host.control(this.deviceId).setRecirculation(wantOn)
         this.host.noteOptimisticWrite(this.deviceId, { recirculationOn: wantOn })
         this.logAction(wantOn ? 'RECIRCULATE' : 'RECIRCULATE OFF')
       } catch (error) {
-        this.endHold()
+        this.hold.end()
         this.warnWriteFailure(`recirculation failed: ${describeError(error)}`)
         this.restore()
       }
@@ -117,44 +114,19 @@ export class RecirculationAccessory extends BaseAccessory {
     this.isEquipped = observation.recirculationEquipped
     if (!observation.recirculationEquipped) {
       // `readOn` refuses while no pump is fitted, so the tile is No Response.
-      this.endHold()
+      this.hold.end()
       this.warnNotEquipped()
       return
     }
-    const held = this.pending
-    if (held !== undefined) {
-      // Our own optimistic frame says what we asked for, so it confirms
-      // nothing. Only the appliance can end the hold.
-      if (reason === 'post-set' || observation.recirculationOn !== held.on) {
-        return
-      }
-      this.endHold()
+    if (!this.hold.accepts(observation.recirculationOn, reason)) {
+      return
     }
     this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationOn)
   }
 
   override stop(): void {
-    this.endHold()
+    this.hold.end()
     super.stop()
-  }
-
-  /** Hold the tile at a press until the appliance agrees or the window ends. */
-  private holdUntilConfirmed(on: boolean): void {
-    this.endHold()
-    const timer = setTimeout(() => {
-      this.pending = undefined
-      // Nothing agreed in time: show what the appliance last said.
-      this.restore()
-    }, RECIRCULATION_SETTLE_MS)
-    timer.unref?.()
-    this.pending = { on, timer }
-  }
-
-  private endHold(): void {
-    if (this.pending !== undefined) {
-      clearTimeout(this.pending.timer)
-      this.pending = undefined
-    }
   }
 
   /** Fitted state from a live frame, or from the last observation if none yet. */
