@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.2](https://github.com/tbaur/homebridge-navilink/compare/v1.2.1...v1.2.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep hot water readings through a frame without one ([#72](https://github.com/tbaur/homebridge-navilink/issues/72)) ([86f96a3](https://github.com/tbaur/homebridge-navilink/commit/86f96a35430e65440052a8eb16ac3ba0a36bf688))
+* stop the recirculation switch flicking off after a press ([#70](https://github.com/tbaur/homebridge-navilink/issues/70)) ([6dfdd6a](https://github.com/tbaur/homebridge-navilink/commit/6dfdd6ab4c79f1b7e3046432831d9ec309a74e64))
+
 ## [1.2.1](https://github.com/tbaur/homebridge-navilink/compare/v1.2.0...v1.2.1) (2026-12-06)
 
 
