@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/tbaur/homebridge-navilink/compare/v1.2.2...v1.2.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* stop the power switch flicking back after a press ([#73](https://github.com/tbaur/homebridge-navilink/issues/73)) ([a7eeb12](https://github.com/tbaur/homebridge-navilink/commit/a7eeb12da33c1209e7fc145ef62f478c2c6bed3e))
+
 ## [1.2.2](https://github.com/tbaur/homebridge-navilink/compare/v1.2.1...v1.2.2) (2026-12-06)
 
 
