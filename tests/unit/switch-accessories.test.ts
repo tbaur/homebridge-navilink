@@ -16,12 +16,14 @@ import { FaultAccessory } from '../../src/devices/fault-accessory'
 import { PowerAccessory } from '../../src/devices/power-accessory'
 import { ProbeAccessory } from '../../src/devices/probe-accessory'
 import { RecirculationAccessory } from '../../src/devices/recirculation-accessory'
+import { RECIRCULATION_SETTLE_MS } from '../../src/settings'
 import { ControlRejectedError } from '../../src/utils'
 import {
   characteristics,
   FakeHapStatusError,
   harness,
   type FakeAccessory,
+  type FakeCharacteristic,
   initFrom,
   observation,
   type Harness,
@@ -199,6 +201,107 @@ describe('the recirculation switch', () => {
     await built.service('Switch').getCharacteristic(characteristics.On).write(true)
     await settle()
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+  })
+
+  describe('right after a press', () => {
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    /** Press the tile, then deliver the frame the appliance sends straight after. */
+    async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: RecirculationAccessory }> {
+      const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
+      built.loopback(accessory)
+      await built.service('Switch').getCharacteristic(characteristics.On).write(true)
+      await settle()
+      // What the platform does with the appliance's first frame after the
+      // command, which has been seen still saying off.
+      const stale = observation({ recirculationOn: false })
+      built.setObservation(stale)
+      accessory.applyObservation(stale, 'push')
+      return { built, accessory }
+    }
+
+    function on(built: Harness): FakeCharacteristic {
+      return built.service('Switch').getCharacteristic(characteristics.On)
+    }
+
+    it('holds the tile through a frame still showing the state from before it', async () => {
+      // Reported on an NHW700-199AE: the switch flicked off for a few seconds
+      // after every press, then came back on.
+      const { built } = await pressThenStaleFrame()
+
+      expect(on(built).updates).not.toContain(false)
+      expect(on(built).read()).toBe(true)
+    })
+
+    it('holds the tile through a stale frame that lands while the command is still sending', async () => {
+      const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
+      built.loopback(accessory)
+      let sent = (): void => {}
+      const intent = built.host.control('a1b2c3d4e5f6:1')
+      built.host.control = () => ({
+        ...intent,
+        setRecirculation: () => new Promise<void>((resolve) => {
+          sent = resolve
+        }),
+      })
+
+      const write = on(built).write(true)
+      await settle()
+      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+      sent()
+      await settle()
+      await write
+
+      expect(on(built).updates).not.toContain(false)
+      expect(on(built).read()).toBe(true)
+    })
+
+    it('ends the hold on the first frame that agrees, and follows the appliance after it', async () => {
+      const { built, accessory } = await pressThenStaleFrame()
+
+      accessory.applyObservation(observation({ recirculationOn: true }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+
+      // The pump stopping on its own is shown as soon as it happens.
+      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+    })
+
+    it('shows what the appliance last said once the window passes without agreement', async () => {
+      // A press that did nothing must still show as nothing.
+      const { built } = await pressThenStaleFrame()
+
+      jest.advanceTimersByTime(RECIRCULATION_SETTLE_MS)
+
+      expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
+      expect(on(built).read()).toBe(false)
+    })
+
+    it('drops the hold when the press fails', async () => {
+      const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
+      built.failNextControl(new Error('the appliance is not connected'))
+      await built.service('Switch').getCharacteristic(characteristics.On).write(true)
+      await settle()
+
+      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+
+      expect(on(built).read()).toBe(false)
+      expect(jest.getTimerCount()).toBe(0)
+    })
+
+    it('leaves no timer behind when the accessory stops', async () => {
+      const { accessory } = await pressThenStaleFrame()
+
+      accessory.stop()
+
+      expect(jest.getTimerCount()).toBe(0)
+    })
   })
 })
 

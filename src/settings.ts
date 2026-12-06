@@ -268,6 +268,18 @@ export const HOMEKIT_WRITE_BUDGET_MS = 2_500
 export const SETPOINT_COALESCE_MS = 800
 
 /**
+ * How long a recirculation press holds the tile against a frame that
+ * disagrees.
+ *
+ * The appliance's first status frame after a command has been seen still
+ * carrying the state from before it, and the tile flicked back for the second
+ * or two until the next frame. A pump run lasts minutes, so ten seconds cannot
+ * hide the pump stopping on its own, and a press that did nothing still shows
+ * as nothing once it passes.
+ */
+export const RECIRCULATION_SETTLE_MS = 10_000
+
+/**
  * How stale an observation may be before it stops being reported as truth.
  *
  * A cloud session can stay connected while the *appliance* behind it has gone
