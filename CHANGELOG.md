@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.6](https://github.com/tbaur/homebridge-navilink/compare/v1.2.5...v1.2.6) (2026-12-06)
+
+
+### Bug Fixes
+
+* retry PagerDuty signal writes that fail ([#82](https://github.com/tbaur/homebridge-navilink/issues/82)) ([3a5406a](https://github.com/tbaur/homebridge-navilink/commit/3a5406a81cffe1cad9c6e649a1caca1db8716221))
+
 ## [1.2.5](https://github.com/tbaur/homebridge-navilink/compare/v1.2.4...v1.2.5) (2026-12-06)
 
 
