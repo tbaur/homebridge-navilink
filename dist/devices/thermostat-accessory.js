@@ -47,6 +47,7 @@ exports.ThermostatAccessory = void 0;
 const settings_1 = require("../settings");
 const utils_1 = require("../utils");
 const base_accessory_1 = require("./base-accessory");
+const press_hold_1 = require("./press-hold");
 /** Shared implementation of a heat-only HomeKit thermostat. */
 class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     service;
@@ -71,6 +72,14 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     optimisticTargetCelsius;
     /** The bounds last published, so props are not rewritten on every frame. */
     publishedLimits;
+    /**
+     * An Off or Heat press the appliance has not confirmed yet.
+     *
+     * The appliance's first status frame after a command has been seen still
+     * carrying the state from before it, which flicked the mode back for a
+     * second or two. See `press-hold.ts`.
+     */
+    modeHold = new press_hold_1.PressHold(() => this.restoreMode());
     constructor(init) {
         super(init);
         const { Characteristic, Service: HapService } = this.host.hap;
@@ -122,6 +131,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.coalesceTimer = undefined;
         }
         this.writesInFlight = 0;
+        this.modeHold.end();
         super.stop();
     }
     /**
@@ -133,6 +143,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
      */
     noteUnreachable(error) {
         this.optimisticTargetCelsius = undefined;
+        this.modeHold.end();
         super.noteUnreachable(error);
     }
     /** False when this accessory has no hardware behind it. */
@@ -146,7 +157,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         if (!this.isCommandable(observation)) {
             throw this.communicationFailure();
         }
-        return observation.power && this.readEnabled(observation)
+        return this.readMode(observation)
             ? CurrentHeatingCoolingState.HEAT
             : CurrentHeatingCoolingState.OFF;
     }
@@ -156,9 +167,13 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         if (!this.isCommandable(observation)) {
             throw this.communicationFailure();
         }
-        return observation.power && this.readEnabled(observation)
+        return this.readMode(observation)
             ? TargetHeatingCoolingState.HEAT
             : TargetHeatingCoolingState.OFF;
+    }
+    /** Heat or Off for a read: a press still settling, else the appliance. */
+    readMode(observation) {
+        return this.modeHold.value ?? (observation.power && this.readEnabled(observation));
     }
     readCurrentTemperature() {
         const observation = this.requireObservedState();
@@ -216,7 +231,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         const { TargetHeatingCoolingState } = this.host.hap.Characteristic;
         const wantOn = value === TargetHeatingCoolingState.HEAT;
         if (this.declineIfReadOnly()) {
-            this.restoreTargetState();
+            this.restoreMode();
             return;
         }
         // A scene that sets a room to a state it is already in re-asserts every
@@ -231,10 +246,14 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: already ${wantOn ? 'on' : 'off'}; nothing sent`);
             return;
         }
+        // Held from before the command leaves, because the stale frame can
+        // arrive while the send is still in flight.
+        this.modeHold.start(wantOn);
         await this.completeWithinBudget('mode change', async () => {
             const accepted = await this.sendEnabled(wantOn);
             if (!accepted) {
-                this.restoreTargetState();
+                this.modeHold.end();
+                this.restoreMode();
                 return;
             }
             this.logAction(wantOn ? 'HEAT' : 'OFF');
@@ -314,15 +333,18 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.writesInFlight = Math.max(0, this.writesInFlight - 1);
         }
     }
-    restoreTargetState() {
-        const { TargetHeatingCoolingState } = this.host.hap.Characteristic;
+    /** Put both mode characteristics back to what the appliance last said. */
+    restoreMode() {
+        const { CurrentHeatingCoolingState, TargetHeatingCoolingState } = this.host.hap.Characteristic;
         // A restore republishes what a read would answer and sends nothing, so it
         // may use the reading carried over a restart.
         const observation = this.host.readableObservationFor(this.deviceId);
         if (observation === undefined) {
             return;
         }
-        this.service.updateCharacteristic(TargetHeatingCoolingState, observation.power && this.readEnabled(observation)
+        const heating = observation.power && this.readEnabled(observation);
+        this.service.updateCharacteristic(CurrentHeatingCoolingState, heating ? CurrentHeatingCoolingState.HEAT : CurrentHeatingCoolingState.OFF);
+        this.service.updateCharacteristic(TargetHeatingCoolingState, heating
             ? TargetHeatingCoolingState.HEAT
             : TargetHeatingCoolingState.OFF);
     }
@@ -345,12 +367,16 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         const { Characteristic } = this.host.hap;
         this.publishLimits(observation);
         const heating = observation.power && this.readEnabled(observation);
-        this.publish(this.service, Characteristic.CurrentHeatingCoolingState, heating
-            ? Characteristic.CurrentHeatingCoolingState.HEAT
-            : Characteristic.CurrentHeatingCoolingState.OFF);
-        this.publish(this.service, Characteristic.TargetHeatingCoolingState, heating
-            ? Characteristic.TargetHeatingCoolingState.HEAT
-            : Characteristic.TargetHeatingCoolingState.OFF);
+        // The mode only: a frame that undoes an Off or Heat press still settling
+        // is held back here, while its temperatures and setpoint still apply.
+        if (this.modeHold.accepts(heating, reason)) {
+            this.publish(this.service, Characteristic.CurrentHeatingCoolingState, heating
+                ? Characteristic.CurrentHeatingCoolingState.HEAT
+                : Characteristic.CurrentHeatingCoolingState.OFF);
+            this.publish(this.service, Characteristic.TargetHeatingCoolingState, heating
+                ? Characteristic.TargetHeatingCoolingState.HEAT
+                : Characteristic.TargetHeatingCoolingState.OFF);
+        }
         const current = this.readTemperature(observation);
         if (current !== undefined) {
             this.publish(this.service, Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(current, observation.scale));

@@ -62,6 +62,8 @@ A heat-only HomeKit thermostat.
 
 Setting it to **Off is declined unless `options.allowPowerOff` is on.** On a combi that would stop central heating too, so the request is refused with one explanatory line. With the option on, Off on this tile powers the whole appliance down, the same as the power switch. Setting it to Heat while the appliance is off turns the unit on, including the heating side.
 
+After you switch either thermostat between Off and Heat, the mode holds where you put it for up to 10 seconds, until a status frame confirms the change. The appliance's first frame after a command can still show the state from before it.
+
 Dragging the slider sends one command. Writes are coalesced over a short window. The value that sticks is whatever the appliance reports afterwards. A setpoint outside the installer's range snaps to the limit, so you can see the clamp.
 
 ### Heating thermostat (`heating`)

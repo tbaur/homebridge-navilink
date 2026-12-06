@@ -73,6 +73,14 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     private optimisticTargetCelsius;
     /** The bounds last published, so props are not rewritten on every frame. */
     private publishedLimits;
+    /**
+     * An Off or Heat press the appliance has not confirmed yet.
+     *
+     * The appliance's first status frame after a command has been seen still
+     * carrying the state from before it, which flicked the mode back for a
+     * second or two. See `press-hold.ts`.
+     */
+    private readonly modeHold;
     constructor(init: AccessoryInit);
     stop(): void;
     /**
@@ -107,6 +115,8 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     protected abstract optimisticSetpointPatch(native: number): Partial<ChannelObservation>;
     private readCurrentState;
     private readTargetState;
+    /** Heat or Off for a read: a press still settling, else the appliance. */
+    private readMode;
     private readCurrentTemperature;
     private readTargetTemperature;
     private readDisplayUnits;
@@ -123,7 +133,8 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
      * corrected by the next observation.
      */
     private flushSetpoint;
-    private restoreTargetState;
+    /** Put both mode characteristics back to what the appliance last said. */
+    private restoreMode;
     private revertTargetTemperature;
     protected primeReadings(observation: ChannelObservation): void;
     protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;

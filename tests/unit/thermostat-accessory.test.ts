@@ -10,7 +10,7 @@
  * February are all things a user would find out about the hard way.
  */
 
-import { SETPOINT_COALESCE_MS } from '../../src/settings'
+import { SETPOINT_COALESCE_MS, SWITCH_SETTLE_MS } from '../../src/settings'
 import { ControlRejectedError } from '../../src/utils'
 import { DomesticHotWaterAccessory } from '../../src/devices/dhw-accessory'
 import { SpaceHeatingAccessory } from '../../src/devices/heating-accessory'
@@ -296,6 +296,95 @@ describe('the hot water power guard', () => {
       .getCharacteristic(characteristics.TargetHeatingCoolingState)
       .write(characteristics.TargetHeatingCoolingState.HEAT)
     expect(built.control.power).toEqual([true])
+  })
+})
+
+describe('right after an Off or Heat press', () => {
+  /** Let a mode write's send and its budget race settle. */
+  async function settle(): Promise<void> {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  }
+
+  /** Turn hot water on, then deliver a first frame that still says off. */
+  async function pressThenStaleFrame(): Promise<{
+    built: Harness
+    accessory: DomesticHotWaterAccessory
+  }> {
+    const { built, accessory } = dhw({ observation: observation({ power: false }) })
+    built.loopback(accessory)
+    await built.service('Thermostat')
+      .getCharacteristic(characteristics.TargetHeatingCoolingState)
+      .write(characteristics.TargetHeatingCoolingState.HEAT)
+    await settle()
+    const stale = observation({ power: false, dhwOutlet: 100 })
+    built.setObservation(stale)
+    accessory.applyObservation(stale, 'push')
+    return { built, accessory }
+  }
+
+  it('holds the mode through a frame still showing the state from before the press', async () => {
+    const { built } = await pressThenStaleFrame()
+    const thermostat = built.service('Thermostat')
+    const target = thermostat.getCharacteristic(characteristics.TargetHeatingCoolingState)
+
+    expect(target.updates).not.toContain(characteristics.TargetHeatingCoolingState.OFF)
+    expect(target.read()).toBe(characteristics.TargetHeatingCoolingState.HEAT)
+    expect(thermostat.getCharacteristic(characteristics.CurrentHeatingCoolingState).read())
+      .toBe(characteristics.CurrentHeatingCoolingState.HEAT)
+  })
+
+  it('still applies the temperatures in that frame', async () => {
+    const { built } = await pressThenStaleFrame()
+
+    expect(built.service('Thermostat').lastValue(characteristics.CurrentTemperature))
+      .toBe(37.8)
+  })
+
+  it('ends the hold on the first frame that agrees', async () => {
+    const { built, accessory } = await pressThenStaleFrame()
+
+    accessory.applyObservation(observation({ power: true }), 'push')
+    expect(built.service('Thermostat').lastValue(characteristics.TargetHeatingCoolingState))
+      .toBe(characteristics.TargetHeatingCoolingState.HEAT)
+
+    accessory.applyObservation(observation({ power: false }), 'push')
+    expect(built.service('Thermostat').lastValue(characteristics.TargetHeatingCoolingState))
+      .toBe(characteristics.TargetHeatingCoolingState.OFF)
+  })
+
+  it('shows what the appliance last said once the window passes without agreement', async () => {
+    const { built } = await pressThenStaleFrame()
+
+    jest.advanceTimersByTime(SWITCH_SETTLE_MS)
+
+    const thermostat = built.service('Thermostat')
+    expect(thermostat.lastValue(characteristics.TargetHeatingCoolingState))
+      .toBe(characteristics.TargetHeatingCoolingState.OFF)
+    expect(thermostat.lastValue(characteristics.CurrentHeatingCoolingState))
+      .toBe(characteristics.CurrentHeatingCoolingState.OFF)
+  })
+
+  it('holds nothing when the power-off guard refuses the press', async () => {
+    const { built } = dhw()
+    built.failNextControl(new ControlRejectedError('switching the appliance off from HomeKit is disabled'))
+    const target = built.service('Thermostat')
+      .getCharacteristic(characteristics.TargetHeatingCoolingState)
+    await target.write(characteristics.TargetHeatingCoolingState.OFF)
+    await settle()
+
+    expect(target.read()).toBe(characteristics.TargetHeatingCoolingState.HEAT)
+  })
+
+  it('drops the hold when the appliance goes out of reach', async () => {
+    const { built, accessory } = await pressThenStaleFrame()
+
+    accessory.noteUnreachable(new Error('socket hang up'))
+
+    expect(built.service('Thermostat')
+      .getCharacteristic(characteristics.TargetHeatingCoolingState).read())
+      .toBe(characteristics.TargetHeatingCoolingState.OFF)
   })
 })
 
