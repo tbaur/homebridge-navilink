@@ -16,9 +16,11 @@ import { buildTopics, responseTopic } from '../../src/api/topics'
 import { NaviLinkSession, type ControlSpec } from '../../src/session'
 import {
   CONTROL_LOCKOUT_MS,
+  CONTROL_RATE_LIMIT_MS,
   FOREIGN_COMMAND_RECHECK_MS,
   FOREIGN_COMMAND_REFRESH_MS,
   MAX_UNITS,
+  SCHEDULE_WRITE_RECHECK_MS,
 } from '../../src/settings'
 import type { ChannelObservation, RefreshReason, ResolvedDevice, SessionMetrics } from '../../src/types'
 import { AuthenticationError, CircuitBreakerError, ControlRejectedError } from '../../src/utils'
@@ -1601,6 +1603,30 @@ describe('the recirculation schedule', () => {
     await drain()
   }
 
+  /** Stop under fake timers: `stop` waits a beat for the DISCONNECT. */
+  async function stopWithFakeTimers(built: Built): Promise<void> {
+    const stopping = built.session.stop()
+    await jest.advanceTimersByTimeAsync(100)
+    await stopping
+  }
+
+  /** A scene's power command, sent alongside a press. */
+  const powerCommand: ControlSpec = {
+    command: Command.POWER,
+    what: 'a power change',
+    build: (input) => ({
+      topic: input.topics.control,
+      payload: JSON.stringify({ request: { control: { mode: 'power' } } }),
+    }),
+  }
+
+  const appWrite = require('../fixtures/npe-240a2.weeklyschedule-control.app.json') as unknown
+
+  /** The NaviLink app writing the schedule, as recorded, seen on this gateway's control topic. */
+  function appWritesSchedule(built: Built): void {
+    built.connection.deliver(topics.scheduleControl, appWrite)
+  }
+
   /** One whole press: describe, read, answer with the given flag. */
   async function press(built: Built, on: boolean, flag = 1): Promise<void> {
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, on)
@@ -1797,6 +1823,20 @@ describe('the recirculation schedule', () => {
     await built.session.stop()
   })
 
+  it('sends no write when the answer does not say which channel it is for', async () => {
+    // Taken for any channel's read, it could put one channel's week on another.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not trusted \(channelNumber missing or not a positive integer\); nothing sent/)
+    await describe_(built)
+    answer(built, (frame) => {
+      delete (frame.response.weeklySchedule as { channelNumber?: number }).channelNumber
+    })
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await built.session.stop()
+  })
+
   it('ignores an answer that echoes no sessionID, or another one', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()
@@ -1861,12 +1901,14 @@ describe('the recirculation schedule', () => {
     await off
     expect(flagsWritten(built)).toEqual([2])
 
-    // The on press waits its turn at the gate, then reads what off wrote.
-    await jest.advanceTimersByTimeAsync(10_000)
+    // The on press reads what off wrote, then waits its turn at the gate to write.
     await describe_(built)
     answer(built, (frame) => {
       frame.response.weeklySchedule.channel.weeklyControl = 2
     })
+    await drain()
+    expect(flagsWritten(built)).toEqual([2])
+    await jest.advanceTimersByTimeAsync(CONTROL_RATE_LIMIT_MS)
     await on
     expect(flagsWritten(built)).toEqual([2, 1])
     jest.useRealTimers()
@@ -1898,34 +1940,121 @@ describe('the recirculation schedule', () => {
     await built.session.stop()
   })
 
-  it('holds the control slot from before the read, so a queued command cannot come between read and write', async () => {
+  it('spaces the write from a command that went out during the read', async () => {
+    // The describe and the read are not control commands, so a scene's power
+    // command is not held up by them. The write is, and waits out the gap
+    // after it, as any command would: two commands too close together lock
+    // the gateway out.
     jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
     await describe_(built)
-    // A scene's power command, queued while the schedule is being read.
-    const power = built.session.publishControl(DEVICE_ID, {
-      command: Command.POWER,
-      what: 'a power change',
-      build: (input) => ({
-        topic: input.topics.control,
-        payload: JSON.stringify({ request: { control: { mode: 'power' } } }),
-      }),
-    })
-    // The read takes two seconds, longer than the gap between commands: without
-    // the slot held, the power command would leave in the middle of it.
-    await jest.advanceTimersByTimeAsync(2_000)
-    expect(published(built, topics.control)).toHaveLength(0)
+    await built.session.publishControl(DEVICE_ID, powerCommand)
+    expect(published(built, topics.control)).toHaveLength(1)
+
     answer(built)
+    await drain()
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await jest.advanceTimersByTimeAsync(CONTROL_RATE_LIMIT_MS)
     await writing
-    await jest.advanceTimersByTimeAsync(10_000)
-    await power
     const order = built.connection.published
       .filter((entry) => entry.topic === topics.scheduleControl || entry.topic === topics.control)
       .map((entry) => entry.topic)
-    expect(order).toEqual([topics.scheduleControl, topics.control])
+    expect(order).toEqual([topics.control, topics.scheduleControl])
     jest.useRealTimers()
     await built.session.stop()
+  })
+
+  it('does not hold up other commands when a press is refused', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not in a scheduled pump mode/)
+    await describe_(built, npeNone)
+    await outcome
+    // No slot was taken, so a command right after the refusal goes out at once.
+    await built.session.publishControl(DEVICE_ID, powerCommand)
+    expect(published(built, topics.control)).toHaveLength(1)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('does not write back the week it read when the app writes the schedule during the press', async () => {
+    // The app's write may have replaced the week after it was read. Writing
+    // the read week back would silently undo the user's edit.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/another client wrote the schedule during this press; nothing sent/)
+    await describe_(built)
+    appWritesSchedule(built)
+    answer(built)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    // Refused before it took a slot, so a command right after is not held up.
+    await built.session.publishControl(DEVICE_ID, powerCommand)
+    expect(published(built, topics.control)).toHaveLength(1)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('still writes after an app schedule write seen before the press began, or its own echoed back', async () => {
+    const built = await ready()
+    appWritesSchedule(built)
+    await drain()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    built.connection.deliver(topics.scheduleControl, {
+      clientID: built.connection.options.clientId,
+      request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 2 } },
+    })
+    answer(built)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  it('does not write when the connection drops between the read and the write', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not connected|connection changed during this press; nothing sent/)
+    await describe_(built)
+    // A power command first, so the write has to wait its turn at the gate.
+    await built.session.publishControl(DEVICE_ID, powerCommand)
+    answer(built)
+    await drain()
+    const first = built.connection
+    first.drop()
+    await jest.advanceTimersByTimeAsync(60_000)
+    await outcome
+    expect(first.published.filter((entry) => entry.topic === topics.scheduleControl)).toHaveLength(0)
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    await stopWithFakeTimers(built)
+  })
+
+  it('asks for status once more a few seconds after the write', async () => {
+    // The write is answered on res/weeklyschedule, not with a status frame,
+    // and the first status after a change can still carry the old flag.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    await press(built, false)
+    const asked = published(built, topics.statusRequest).length
+    await jest.advanceTimersByTimeAsync(SCHEDULE_WRITE_RECHECK_MS - 1)
+    expect(published(built, topics.statusRequest)).toHaveLength(asked)
+    await jest.advanceTimersByTimeAsync(1)
+    expect(published(built, topics.statusRequest)).toHaveLength(asked + 1)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('leaves no timer behind for the status ask after a write when the session stops', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    await press(built, false)
+    await stopWithFakeTimers(built)
+    expect(jest.getTimerCount()).toBe(0)
+    jest.useRealTimers()
   })
 
   it('respects the cloud control lockout, before even describing', async () => {
@@ -2007,13 +2136,16 @@ describe('the recirculation schedule', () => {
       sessionID: echoOfLastRead(built),
       request: { command: Command.WEEKLY_SCHEDULE_CONTROL, control: { channelNumber: 1, weeklyControl: 1, weeklyScheduleList: [] } },
     }
+    // Taken for the answer, its empty week would fail the read as "not
+    // trusted". As a command, it stops the press instead.
+    const outcome = expect(writing).rejects.toThrow(/another client wrote the schedule/)
     built.connection.deliver(topics.scheduleControl, appsOwnWrite)
     await drain()
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
 
     answer(built, undefined, `cmd/1/navilink-${MAC}/res/weeklyschedule`)
-    await writing
-    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
     await built.session.stop()
   })
 

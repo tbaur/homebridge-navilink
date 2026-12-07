@@ -161,6 +161,13 @@ export declare class NaviLinkSession {
     /** The schedule read waiting for its answer, per gateway MAC. */
     private readonly scheduleWaiters;
     /**
+     * Schedule writes seen from other clients, per gateway MAC: the NaviLink
+     * app, in practice. A press notes the count when it starts and does not
+     * write if it has moved, because the week it read may be the one that
+     * write replaced.
+     */
+    private readonly scheduleWritesSeen;
+    /**
      * A channel description a schedule press is waiting for, per gateway MAC.
      * Given the channels that answer described, or undefined if it never came.
      */
@@ -233,11 +240,20 @@ export declare class NaviLinkSession {
     /**
      * One press: describe, read, and write the schedule back with the flag set.
      *
-     * The control-gate slot is taken first and held for long enough to read
-     * ({@link SCHEDULE_READ_ALLOWANCE_MS}), so nothing queued for the gateway
-     * can put seconds between reading the week and writing it back.
+     * Describing and reading are not control commands, so they take no
+     * control-gate slot and hold nothing else up. The write takes one, like any
+     * other command, just before it goes out: spaced from the commands around
+     * it, and refused if a lockout has been reported since the press began.
+     * Another client's command can go out between the read and the write;
+     * only a schedule write changes the week, and one seen since the press
+     * began stops the press.
      */
     private writeScheduleFlag;
+    /**
+     * Ask for status once more, {@link SCHEDULE_WRITE_RECHECK_MS} after a
+     * schedule write. See that constant for why one ask is not enough here.
+     */
+    private recheckAfterScheduleWrite;
     /**
      * Ask for status right after a control.
      *
@@ -403,6 +419,9 @@ export declare class NaviLinkSession {
      * shortly after the last command in a burst. Nothing in the command is
      * trusted as state: it says what was asked for, and the status frame says
      * what the appliance did.
+     *
+     * A schedule write is also counted, so that a schedule press in flight on
+     * this gateway does not write back the week it read before it.
      */
     private handleCommand;
     /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */

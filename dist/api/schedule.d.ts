@@ -55,7 +55,7 @@ export interface ScheduleDay {
 }
 /** A schedule answer that passed every check. */
 export interface WeeklySchedule {
-    channelNumber: number | undefined;
+    channelNumber: number;
     /** The enable flag as the schedule answer reported it, if it did. */
     weeklyControl: number | undefined;
     /** Seven days, day 7 first, in exactly the shape the write expects. */

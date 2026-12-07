@@ -151,7 +151,8 @@ function parseWeeklySchedule(frame) {
         });
         days.push({ day: dayNumber, schdCnt: day.schdList.length, schdList: slots });
     });
-    if (problems.length > 0) {
+    const channelNumber = readChannelNumber(wrapper, channel, problems);
+    if (problems.length > 0 || channelNumber === undefined) {
         return { ok: false, problems };
     }
     // Day 7 first, as the app writes it. Whole days move; no slot does.
@@ -159,11 +160,31 @@ function parseWeeklySchedule(frame) {
     return {
         ok: true,
         schedule: {
-            channelNumber: (0, records_1.readInteger)(wrapper?.channelNumber ?? channel?.channelNumber),
+            channelNumber,
             weeklyControl: (0, records_1.readInteger)(channel?.weeklyControl),
             days,
         },
     };
+}
+/**
+ * The channel the frame names, or undefined with the problem recorded.
+ *
+ * An answer is matched to its read by channel, so it must say which one. The
+ * read answer can name it twice, outside and inside the channel record, and
+ * the two must agree.
+ */
+function readChannelNumber(wrapper, channel, problems) {
+    const named = [wrapper?.channelNumber, channel?.channelNumber].filter((value) => value !== undefined);
+    const first = named[0];
+    if (!isIntegerIn(first, 1, Number.MAX_SAFE_INTEGER)) {
+        problems.push('channelNumber missing or not a positive integer');
+        return undefined;
+    }
+    if (named.some((value) => value !== first)) {
+        problems.push('two different channelNumbers');
+        return undefined;
+    }
+    return first;
 }
 function isIntegerIn(value, min, max) {
     return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;

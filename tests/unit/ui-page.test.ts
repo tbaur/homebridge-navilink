@@ -563,6 +563,34 @@ describe('signing in', () => {
     expect(page.savedDevices()[0]?.recirculationSchedule).toBe(true)
   })
 
+  it('keeps an unticked recirculation schedule switch on the page before a sign-in, so it can be ticked again', async () => {
+    // Leaving an appliance out and putting it back redraws the page. Judged by
+    // the tick rather than the saved configuration, the unticked row would
+    // vanish then, and could not be ticked again until a sign-in.
+    const page = await load({
+      config: [{
+        ...configured[0],
+        devices: [{ id: 'a1b2c3d4e5f6:1', name: 'Boiler', recirculationSchedule: true }],
+      }],
+    })
+    const label = 'Recirculation schedule switch: on follows the weekly schedule, off recirculates always'
+    page.option(label).checked = false
+    page.option(label).fire('change')
+    for (const included of [false, true]) {
+      const include = page.byId('devices').descendants()
+        .find((node) => node.attributes.get('aria-label')?.startsWith('Expose'))
+      if (include === undefined) {
+        throw new Error('no include checkbox')
+      }
+      include.checked = included
+      include.fire('change')
+    }
+    await page.settle()
+    expect(page.option(label).checked).toBe(false)
+    expect(page.option(label).disabled).toBe(false)
+    expect(page.savedDevices()[0]?.recirculationSchedule).toBe(false)
+  })
+
   it('leaves an unsaved recirculation schedule switch out until a sign-in says what the appliance is', async () => {
     // Greyed out, its reason would be untrue of most appliances: a combi has
     // no recirculation setting to be None or HotButton.

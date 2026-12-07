@@ -122,6 +122,25 @@ describe('parseWeeklySchedule refuses rather than repairs', () => {
     expect(problemsOf(frame)).toEqual(['expected 7 days, got 6'])
   })
 
+  it.each([
+    ['missing', undefined],
+    ['a string', '1'],
+    ['zero', 0],
+    ['a fraction', 1.5],
+  ])('refuses an answer whose channelNumber is %s, since the read is matched by channel', (_label, value) => {
+    const frame = edited((copy) => {
+      (copy.response.weeklySchedule as { channelNumber?: unknown }).channelNumber = value
+    })
+    expect(problemsOf(frame)).toEqual(['channelNumber missing or not a positive integer'])
+  })
+
+  it('refuses an answer that names two different channels', () => {
+    const frame = edited((copy) => {
+      Object.assign(copy.response.weeklySchedule.channel, { channelNumber: 2 })
+    })
+    expect(problemsOf(frame)).toEqual(['two different channelNumbers'])
+  })
+
   it('refuses when totalDayCount disagrees with the list', () => {
     const frame = edited((copy) => {
       copy.response.weeklySchedule.channel.totalDayCount = 6

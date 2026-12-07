@@ -314,14 +314,17 @@ export const SETPOINT_COALESCE_MS = 800
 export const SWITCH_SETTLE_MS = 10_000
 
 /**
- * How long a schedule press keeps its control-gate slot while it reads.
+ * How long after a schedule write to ask for status a second time.
  *
- * A press describes the channel and reads the schedule before it writes; each
- * was answered in about two seconds on an NPE-240A2. Holding the slot through
- * both means a scene that queues other commands cannot put seconds between
- * reading the week and writing it back.
+ * Other controls are answered with a status frame of their own; the schedule
+ * write is answered on `res/weeklyschedule` instead, about two seconds later
+ * on an NPE-240A2. So the ask sent right after the write is the only status
+ * the press would otherwise get, and the first status after a change can
+ * still carry the old value. Five seconds lands after the write's answer and
+ * inside the switch's hold (`SWITCH_SETTLE_MS`), so a fresh answer settles
+ * the tile before the hold would put the old state back.
  */
-export const SCHEDULE_READ_ALLOWANCE_MS = 6_000
+export const SCHEDULE_WRITE_RECHECK_MS = 5_000
 
 /**
  * How stale an observation may be before it stops being reported as truth.

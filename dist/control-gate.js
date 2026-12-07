@@ -49,13 +49,13 @@ class ControlGate {
      * can arrive while a command is queued. Also rejects once {@link close} has
      * been called, including for a command that was already waiting.
      */
-    async acquire(mac, holdMs = 0) {
+    async acquire(mac) {
         this.assertOpen();
         const slot = this.slotFor(mac);
         this.assertUnlocked(slot);
         const now = this.now();
         const sendAt = Math.max(now, slot.nextAt);
-        slot.nextAt = sendAt + holdMs + this.options.spacingMs;
+        slot.nextAt = sendAt + this.options.spacingMs;
         if (sendAt > now) {
             const wait = this.sleep(sendAt - now);
             this.waiting.add(wait);
@@ -73,21 +73,13 @@ class ControlGate {
      * Throw if a command to this gateway would be refused now, without taking
      * a slot.
      *
-     * For a command that reads before it writes: its slot was taken before the
-     * read, so a lockout reported during the read is only seen here, just
-     * before the write goes out.
+     * For a command that reads before it writes: it is refused up front during
+     * a lockout, before it reads anything, and takes its slot with
+     * {@link acquire} only when the write is ready to go.
      */
     check(mac) {
         this.assertOpen();
         this.assertUnlocked(this.slotFor(mac));
-    }
-    /**
-     * Space the next command from now, for a command that left later than its
-     * slot: one that read before it wrote and ran past its `holdMs`.
-     */
-    touch(mac) {
-        const slot = this.slotFor(mac);
-        slot.nextAt = Math.max(slot.nextAt, this.now() + this.options.spacingMs);
     }
     /** Record a lockout the cloud reported for this gateway. */
     lock(mac) {

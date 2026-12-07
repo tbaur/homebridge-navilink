@@ -60,7 +60,7 @@ export interface ScheduleDay {
 
 /** A schedule answer that passed every check. */
 export interface WeeklySchedule {
-  channelNumber: number | undefined
+  channelNumber: number
   /** The enable flag as the schedule answer reported it, if it did. */
   weeklyControl: number | undefined
   /** Seven days, day 7 first, in exactly the shape the write expects. */
@@ -197,7 +197,8 @@ export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
     days.push({ day: dayNumber, schdCnt: day.schdList.length, schdList: slots })
   })
 
-  if (problems.length > 0) {
+  const channelNumber = readChannelNumber(wrapper, channel, problems)
+  if (problems.length > 0 || channelNumber === undefined) {
     return { ok: false, problems }
   }
   // Day 7 first, as the app writes it. Whole days move; no slot does.
@@ -205,11 +206,36 @@ export function parseWeeklySchedule(frame: unknown): ParsedSchedule {
   return {
     ok: true,
     schedule: {
-      channelNumber: readInteger(wrapper?.channelNumber ?? channel?.channelNumber),
+      channelNumber,
       weeklyControl: readInteger(channel?.weeklyControl),
       days,
     },
   }
+}
+
+/**
+ * The channel the frame names, or undefined with the problem recorded.
+ *
+ * An answer is matched to its read by channel, so it must say which one. The
+ * read answer can name it twice, outside and inside the channel record, and
+ * the two must agree.
+ */
+function readChannelNumber(
+  wrapper: Readonly<Record<string, unknown>> | undefined,
+  channel: Readonly<Record<string, unknown>> | undefined,
+  problems: string[],
+): number | undefined {
+  const named = [wrapper?.channelNumber, channel?.channelNumber].filter((value) => value !== undefined)
+  const first = named[0]
+  if (!isIntegerIn(first, 1, Number.MAX_SAFE_INTEGER)) {
+    problems.push('channelNumber missing or not a positive integer')
+    return undefined
+  }
+  if (named.some((value) => value !== first)) {
+    problems.push('two different channelNumbers')
+    return undefined
+  }
+  return first
 }
 
 function isIntegerIn(value: unknown, min: number, max: number): value is number {

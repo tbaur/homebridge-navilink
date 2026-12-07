@@ -58,6 +58,7 @@ import {
   appDisconnectWill,
   channelInfoRequest,
   channelStatusRequest,
+  Command,
   requestContextFor,
   weeklyScheduleControl,
   weeklyScheduleRequest,
@@ -95,7 +96,7 @@ import {
   RECONNECT_BACKOFF_FLOOR_MS,
   RECONNECT_BACKOFF_MAX_MS,
   RECONNECT_STABLE_SESSION_MS,
-  SCHEDULE_READ_ALLOWANCE_MS,
+  SCHEDULE_WRITE_RECHECK_MS,
   STATUS_RESPONSE_TIMEOUT_MS,
 } from './settings'
 import type {
@@ -202,6 +203,8 @@ interface GatewayState {
     timer: ReturnType<typeof setTimeout>
     channels: Set<number> | 'all'
   } | undefined
+  /** The status ask {@link SCHEDULE_WRITE_RECHECK_MS} after a schedule write, per channel. */
+  scheduleRechecks: Map<number, ReturnType<typeof setTimeout>>
 }
 
 /** One channel's newest schedule press, and every caller waiting on it. */
@@ -369,6 +372,14 @@ export class NaviLinkSession {
 
   /** The schedule read waiting for its answer, per gateway MAC. */
   private readonly scheduleWaiters = new Map<string, ScheduleWaiter>()
+
+  /**
+   * Schedule writes seen from other clients, per gateway MAC: the NaviLink
+   * app, in practice. A press notes the count when it starts and does not
+   * write if it has moved, because the week it read may be the one that
+   * write replaced.
+   */
+  private readonly scheduleWritesSeen = new Map<string, number>()
 
   /**
    * A channel description a schedule press is waiting for, per gateway MAC.
@@ -620,12 +631,18 @@ export class NaviLinkSession {
   /**
    * One press: describe, read, and write the schedule back with the flag set.
    *
-   * The control-gate slot is taken first and held for long enough to read
-   * ({@link SCHEDULE_READ_ALLOWANCE_MS}), so nothing queued for the gateway
-   * can put seconds between reading the week and writing it back.
+   * Describing and reading are not control commands, so they take no
+   * control-gate slot and hold nothing else up. The write takes one, like any
+   * other command, just before it goes out: spaced from the commands around
+   * it, and refused if a lockout has been reported since the press began.
+   * Another client's command can go out between the read and the write;
+   * only a schedule write changes the week, and one seen since the press
+   * began stops the press.
    */
   private async writeScheduleFlag(mac: string, channelNumber: number, on: boolean): Promise<void> {
-    await this.controlGate.acquire(mac, SCHEDULE_READ_ALLOWANCE_MS)
+    // Refused up front during a lockout, before anything is read.
+    this.controlGate.check(mac)
+    const writesSeen = this.scheduleWritesSeen.get(mac) ?? 0
     // The setting at the heater can change at any time, and #79's captures
     // show `onDemandUse` changing with it, so the description is fetched
     // fresh rather than trusted from connect. This is the last check before a
@@ -641,21 +658,38 @@ export class NaviLinkSession {
       throw new ControlRejectedError('recirculation is not in a scheduled pump mode; nothing sent')
     }
     const read = await this.readWeeklySchedule(mac, channelNumber)
+    // The connection the week was read on. A new one may have missed another
+    // client's schedule write while it was being set up.
+    const readOn = this.connection
+    const wanted = on ? SCHEDULE_ON : SCHEDULE_OFF
+    if (read.weeklyControl === wanted) {
+      // Every write replaces the week, so one that changes nothing is not made.
+      this.log.debug(`${this.nameFor(mac, channelNumber)}: schedule flag already ${wanted}; nothing sent`)
+      const gateway = this.gateways.get(mac)
+      if (gateway !== undefined) {
+        await this.confirmControl(gateway, channelNumber)
+      }
+      return
+    }
+    const refuseIfWrittenSince = (): void => {
+      if ((this.scheduleWritesSeen.get(mac) ?? 0) !== writesSeen) {
+        // Writing the week read before it would undo that write.
+        throw new ControlRejectedError('another client wrote the schedule during this press; nothing sent')
+      }
+    }
+    // Before taking a slot, so a refusal costs the next command no wait, and
+    // again after, for a write seen while waiting for the slot.
+    refuseIfWrittenSince()
+    await this.controlGate.acquire(mac)
+    refuseIfWrittenSince()
     const gateway = this.gateways.get(mac)
     const connection = this.connection
     if (gateway === undefined || connection?.isConnected !== true) {
       throw new ControlRejectedError('the appliance is not connected')
     }
-    const wanted = on ? SCHEDULE_ON : SCHEDULE_OFF
-    if (read.weeklyControl === wanted) {
-      // Every write replaces the week, so one that changes nothing is not made.
-      this.log.debug(`${this.nameFor(mac, channelNumber)}: schedule flag already ${wanted}; nothing sent`)
-      await this.confirmControl(gateway, channelNumber)
-      return
+    if (connection !== readOn) {
+      throw new ControlRejectedError('the connection changed during this press; nothing sent')
     }
-    // The slot was taken before the read, so a lockout the cloud reported
-    // since then has not been seen yet. The write is the command it applies to.
-    this.controlGate.check(mac)
     this.options.metrics?.command()
     const frame = weeklyScheduleControl({
       context: gateway.context,
@@ -666,10 +700,27 @@ export class NaviLinkSession {
       days: read.days,
     })
     await connection.publish(frame.topic, frame.payload, STATUS_RESPONSE_TIMEOUT_MS)
-    // The read may have run past its allowance; space whatever comes next
-    // from the write itself.
-    this.controlGate.touch(mac)
     await this.confirmControl(gateway, channelNumber)
+    this.recheckAfterScheduleWrite(gateway, channelNumber)
+  }
+
+  /**
+   * Ask for status once more, {@link SCHEDULE_WRITE_RECHECK_MS} after a
+   * schedule write. See that constant for why one ask is not enough here.
+   */
+  private recheckAfterScheduleWrite(gateway: GatewayState, channelNumber: number): void {
+    const earlier = gateway.scheduleRechecks.get(channelNumber)
+    if (earlier !== undefined) {
+      clearTimeout(earlier)
+    }
+    const timer = setTimeout(() => {
+      gateway.scheduleRechecks.delete(channelNumber)
+      this.requestStatus(gateway, channelNumber).catch((error: unknown) => {
+        this.log.debug(`status request after a schedule write failed: ${describeError(error)}`)
+      })
+    }, SCHEDULE_WRITE_RECHECK_MS)
+    timer.unref?.()
+    gateway.scheduleRechecks.set(channelNumber, timer)
   }
 
   /**
@@ -956,6 +1007,7 @@ export class NaviLinkSession {
         infoByChannel: new Map(),
         foreignRefresh: undefined,
         foreignRecheck: undefined,
+        scheduleRechecks: new Map(),
       })
     }
     for (const mac of wanted) {
@@ -1409,9 +1461,12 @@ export class NaviLinkSession {
       this.log.debug(`${this.nameFor(mac)}: weekly schedule answering another request; ignored`)
       return
     }
+    // An answer that does not validate, the channel number included, is
+    // handed over all the same, so the read fails saying why rather than
+    // waiting out its timer. One that validates for another channel is not
+    // this read's answer.
     const parsed = parseWeeklySchedule(frame)
-    const channel = parsed.ok ? parsed.schedule.channelNumber : undefined
-    if (channel !== undefined && channel !== waiter.channelNumber) {
+    if (parsed.ok && parsed.schedule.channelNumber !== waiter.channelNumber) {
       return
     }
     this.scheduleWaiters.delete(mac)
@@ -1428,13 +1483,21 @@ export class NaviLinkSession {
    * shortly after the last command in a burst. Nothing in the command is
    * trusted as state: it says what was asked for, and the status frame says
    * what the appliance did.
+   *
+   * A schedule write is also counted, so that a schedule press in flight on
+   * this gateway does not write back the week it read before it.
    */
   private handleCommand(gateway: GatewayState, frame: unknown): void {
     const envelope = asRecord(frame)
     if (envelope === undefined || envelope.clientID === this.clientId) {
       return
     }
-    const channel = asRecord(asRecord(envelope.request)?.control)?.channelNumber
+    const request = asRecord(envelope.request)
+    if (request?.command === Command.WEEKLY_SCHEDULE_CONTROL) {
+      const mac = gateway.listed.macAddress
+      this.scheduleWritesSeen.set(mac, (this.scheduleWritesSeen.get(mac) ?? 0) + 1)
+    }
+    const channel = asRecord(request?.control)?.channelNumber
     // A new change supersedes the recheck of an earlier one: its own cycle
     // asks twice.
     if (gateway.foreignRecheck !== undefined) {
@@ -1828,6 +1891,10 @@ export class NaviLinkSession {
         clearTimeout(gateway.foreignRecheck.timer)
         gateway.foreignRecheck = undefined
       }
+      for (const timer of gateway.scheduleRechecks.values()) {
+        clearTimeout(timer)
+      }
+      gateway.scheduleRechecks.clear()
     }
     if (this.statusTimer !== undefined) {
       clearInterval(this.statusTimer)

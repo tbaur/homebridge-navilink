@@ -146,7 +146,7 @@
               "title": "Recirculation Schedule Switch",
               "type": "boolean",
               "default": false,
-              "description": "The NaviLink app's scheduled-recirculation toggle, as a switch. On: recirculation follows the weekly schedule set in the app. Off: it recirculates all the time, so leave it out of any \"turn everything off\" scene. NPE2 heaters only, with recirculation set to Weekly (Intelligent, which repeats a week it learned, is expected to work the same way; in Always it changes nothing); it disables itself on other families and if recirculation mode is None or HotButton. The schedule start/stop times are only editable in the NaviLink app."
+              "description": "The NaviLink app's scheduled-recirculation toggle, as a switch. On: recirculation follows the weekly schedule set in the app. Off: it recirculates all the time, so leave it out of any \"turn everything off\" scene. NPE2 heaters only, with recirculation set to Weekly (Intelligent, which repeats a week it learned, is expected to work the same way; in Always it should make no difference); it disables itself on other families and if recirculation mode is None or HotButton. The schedule start/stop times are only editable in the NaviLink app."
             },
             "fault": {
               "title": "Fault Sensor",

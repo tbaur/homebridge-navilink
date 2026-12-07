@@ -532,13 +532,14 @@
    * family is not known, but a row the saved configuration has on could only
    * have been ticked on a family it belongs to, so it is shown, ticked, like
    * the other hardware rows. Any other appliance leaves the row out until a
-   * sign-in says what it is.
+   * sign-in says what it is. The saved value decides, not the tick on the
+   * page, so unticking the row does not make it vanish at the next redraw.
    */
   function familyAllows(accessory, device) {
     if (device.known) {
       return accessory.families.includes(device.family)
     }
-    return device[accessory.key] === true
+    return device.saved !== undefined && device.saved[accessory.key] === true
   }
 
   function refreshSummary() {
