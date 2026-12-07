@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.3.0](https://github.com/tbaur/homebridge-navilink/compare/v1.2.6...v1.3.0) (2026-12-07)
+
+
+### Features
+
+* add a recirculation schedule switch ([#81](https://github.com/tbaur/homebridge-navilink/issues/81)) ([47565b2](https://github.com/tbaur/homebridge-navilink/commit/47565b2a8bc0869291d8a6d6a69fd2872d876225))
+
+
+### Bug Fixes
+
+* confirm app changes and recover from dropped optional subscriptions ([#86](https://github.com/tbaur/homebridge-navilink/issues/86)) ([5faa3eb](https://github.com/tbaur/homebridge-navilink/commit/5faa3eba599af5e91301eb13722302e6ca5db269))
+* keep the schedule switch from racing other commands and app edits ([#85](https://github.com/tbaur/homebridge-navilink/issues/85)) ([20aa6d9](https://github.com/tbaur/homebridge-navilink/commit/20aa6d9b5f4e8eb06606d4c4647bf3c46e93efc0))
+* label the recirculation switch as the HotButton switch ([#79](https://github.com/tbaur/homebridge-navilink/issues/79)) ([4d00cdc](https://github.com/tbaur/homebridge-navilink/commit/4d00cdcc887954bf80259f91b1030ddcfa28b248))
+* refresh promptly after a change made in the NaviLink app ([#80](https://github.com/tbaur/homebridge-navilink/issues/80)) ([9a0a368](https://github.com/tbaur/homebridge-navilink/commit/9a0a3680fedce3aaf3bb1f68dc91d843c4098547))
+* trust less of what other clients put on the account's topics ([#87](https://github.com/tbaur/homebridge-navilink/issues/87)) ([e0a478b](https://github.com/tbaur/homebridge-navilink/commit/e0a478b39ac1d435a744d4d609ffa7433c9e7347))
+
 ## [1.2.6](https://github.com/tbaur/homebridge-navilink/compare/v1.2.5...v1.2.6) (2026-12-06)
 
 
