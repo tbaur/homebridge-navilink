@@ -1226,6 +1226,20 @@ describe('a change made by another client', () => {
     await built.session.stop()
   })
 
+  it("does not take a client id that contains a gateway's name for that gateway", async () => {
+    // Only a gateway's own topics name it, as their third segment. Matched
+    // anywhere in the topic, a client that picked this id would have its
+    // frames about another appliance shown on this gateway's tiles.
+    const built = await ready()
+    const observed = built.observed.length
+    const other = structuredClone(channelStatusFrame) as typeof channelStatusFrame
+    other.response.macAddress = '020000000001'
+    built.connection.deliver(responseTopic({ ...IDENTITY, clientId: `navilink-${MAC}` }, 'channelstatus'), other)
+    await drain()
+    expect(built.observed.length).toBe(observed)
+    await built.session.stop()
+  })
+
   it('drops an answer to another client that names no appliance, though only one gateway is configured', async () => {
     // Through the account-wide subscription it could be about any gateway of
     // this type in the home, configured here or not.
@@ -1711,8 +1725,15 @@ describe('the recirculation schedule', () => {
   const scheduled: ResolvedDevice = { ...device, recirculationSchedule: true }
   const INFO = `cmd/1/navilink-${MAC}/res/channelinfo`
 
+  /** This session's own schedule answer topic, the only one subscribed. */
+  const scheduleAnswers = (connection: FakeConnection): string => responseTopic(
+    { ...IDENTITY, clientId: connection.options.clientId },
+    'weeklyschedule',
+  )
+
   interface ScheduleFrame {
     sessionID: string
+    clientID: string
     response: {
       macAddress: string
       weeklySchedule: { channelNumber: number; channel: { weeklyControl: number; weeklySchdList: unknown[] } }
@@ -1896,8 +1917,10 @@ describe('the recirculation schedule', () => {
     await without.session.stop()
 
     const withSwitch = await ready()
+    // This session's own answer topic only: the answer has never been seen on
+    // the gateway prefix.
     expect(withSwitch.connection.subscribed.filter((topic) => topic.endsWith('/weeklyschedule')))
-      .toHaveLength(2)
+      .toEqual([responseTopic({ ...IDENTITY, clientId: withSwitch.connection.options.clientId }, 'weeklyschedule')])
     await withSwitch.session.stop()
   })
 
@@ -1917,13 +1940,13 @@ describe('the recirculation schedule', () => {
       devices: [scheduled],
       onConnection: (connection) => {
         if (connections.length === 0) {
-          connection.unansweredSubscriptions = [`cmd/1/navilink-${MAC}/res/weeklyschedule`]
+          connection.unansweredSubscriptions = [scheduleAnswers(connection)]
         }
         connections.push(connection)
       },
     })
     await jest.advanceTimersByTimeAsync(0)
-    expect(built.connection.subscribed).not.toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    expect(built.connection.subscribed).not.toContain(scheduleAnswers(built.connection))
     await expect(built.session.publishRecirculationSchedule(DEVICE_ID, false))
       .rejects.toThrow(/schedule topics unavailable/)
 
@@ -1931,25 +1954,32 @@ describe('the recirculation schedule', () => {
     await jest.advanceTimersByTimeAsync(600_000)
     expect(connections.length).toBeGreaterThan(1)
     expect(built.connection.isConnected).toBe(true)
-    expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
-    expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule unavailable')))
+    expect(built.connection.subscribed).toContain(scheduleAnswers(built.connection))
+    expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule switch is unavailable')))
       .toHaveLength(1)
     const stopping = built.session.stop()
     await jest.advanceTimersByTimeAsync(100)
     await stopping
   })
 
-  it('also accepts the answer on the gateway prefix', async () => {
+  it('ignores a schedule answer on the gateway prefix, where none has been seen', async () => {
+    // Its week would be written back, and the prefix is one more place
+    // another client could put a frame.
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/did not arrive; nothing sent/)
     await describe_(built)
     answer(built, undefined, `cmd/1/navilink-${MAC}/res/weeklyschedule`)
-    await writing
-    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await jest.advanceTimersByTimeAsync(30_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
     await built.session.stop()
   })
 
   it('sends no write when the schedule answer does not validate', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
     const built = await ready()
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
     const outcome = expect(writing).rejects.toThrow(/not trusted.*nothing sent/)
@@ -1957,8 +1987,10 @@ describe('the recirculation schedule', () => {
     answer(built, (frame) => {
       frame.response.weeklySchedule.channel.weeklySchdList.pop()
     })
+    await jest.advanceTimersByTimeAsync(30_000)
     await outcome
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
     await built.session.stop()
   })
 
@@ -1991,7 +2023,96 @@ describe('the recirculation schedule', () => {
     await built.session.stop()
   })
 
+  it('does not let a refused answer end the read: the real one, a moment later, is still taken', async () => {
+    // The echo is only the current second, so a frame that matches it proves
+    // little. One that fails a check must not stop the real answer.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    await describe_(built)
+    answer(built, (frame) => {
+      frame.response.weeklySchedule.channel.weeklySchdList.pop()
+    })
+    await drain()
+    answer(built)
+    await writing
+    expect(published(built, topics.scheduleControl)).toHaveLength(1)
+    await built.session.stop()
+  })
+
+  it("warns once when a press goes ahead without the command topics, which show the app's schedule edits", async () => {
+    const refused = await started({
+      devices: [scheduled],
+      onConnection: (connection) => {
+        connection.refuseSubscriptions = [`cmd/1/navilink-${MAC}/control`]
+      },
+    })
+    refused.connection.deliver(INFO, npeWeekly)
+    refused.connection.deliverChannelStatus()
+    await drain()
+    // Off, then on again: two writes, one warning.
+    await press(refused, false, 1)
+    await press(refused, true, 2)
+    const warnings = refused.log.calls.filter((line) => line.startsWith('warn') && line.includes('command topics are not subscribed'))
+    expect(warnings).toHaveLength(1)
+    expect(published(refused, topics.scheduleControl)).toHaveLength(2)
+    await refused.session.stop()
+  })
+
+  it('sends no write from an answer shaped as a write, whatever topic it came on', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    // The app's write carries a whole week too. Only the gateway's answer is
+    // read, and it is shaped differently.
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/not shaped as a weekly schedule answer/)
+    await describe_(built)
+    const writeShaped = structuredClone(appWrite) as Record<string, unknown>
+    writeShaped.sessionID = echoOfLastRead(built)
+    writeShaped.clientID = `navilink-${MAC}`
+    const clientId = built.connection.options.clientId
+    built.connection.deliver(`cmd/1/${IDENTITY.homeSeq}/${IDENTITY.userSeq}/${clientId}/res/weeklyschedule`, writeShaped)
+    await jest.advanceTimersByTimeAsync(30_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('sends no write from an answer that names no appliance, though it came on its own topic', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/macAddress missing or names another appliance/)
+    await describe_(built)
+    answer(built, (frame) => {
+      delete (frame.response as { macAddress?: string }).macAddress
+    })
+    await jest.advanceTimersByTimeAsync(30_000)
+    await outcome
+    expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
+  it('lists only the first few reasons when an answer is refused for many', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    const built = await ready()
+    const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
+    const outcome = expect(writing).rejects.toThrow(/; and \d+ more\); nothing sent$/)
+    await describe_(built)
+    answer(built, (frame) => {
+      Object.assign(frame.response.weeklySchedule.channel, Object.fromEntries(
+        Array.from({ length: 50 }, (_unused, index) => [`extra${index}`, index]),
+      ))
+    })
+    await jest.advanceTimersByTimeAsync(30_000)
+    await outcome
+    jest.useRealTimers()
+    await built.session.stop()
+  })
+
   it('sends no write when the answer does not say which channel it is for', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
     // Taken for any channel's read, it could put one channel's week on another.
     const built = await ready()
     const writing = built.session.publishRecirculationSchedule(DEVICE_ID, false)
@@ -2000,8 +2121,10 @@ describe('the recirculation schedule', () => {
     answer(built, (frame) => {
       delete (frame.response.weeklySchedule as { channelNumber?: number }).channelNumber
     })
+    await jest.advanceTimersByTimeAsync(30_000)
     await outcome
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
+    jest.useRealTimers()
     await built.session.stop()
   })
 
@@ -2311,7 +2434,7 @@ describe('the recirculation schedule', () => {
     await drain()
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
 
-    answer(built, undefined, `cmd/1/navilink-${MAC}/res/weeklyschedule`)
+    answer(built)
     await outcome
     expect(published(built, topics.scheduleControl)).toHaveLength(0)
     await built.session.stop()
@@ -2343,6 +2466,7 @@ describe('the recirculation schedule', () => {
       answer(built, (frame) => {
         frame.sessionID = String(published(built, otherTopics.scheduleRequest).at(-1)?.sessionID).slice(0, 10)
         frame.response.macAddress = OTHER
+        frame.clientID = `navilink-${OTHER}`
       })
       await writing
       expect(published(built, otherTopics.scheduleControl)).toHaveLength(1)
@@ -2350,20 +2474,51 @@ describe('the recirculation schedule', () => {
       await built.session.stop()
     })
 
-    it('subscribes the schedule topics per gateway, so one refusal leaves the other working', async () => {
+    it("does not write one gateway's week from an answer that names the other as its sender", async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick'] })
+      // The MAC routes the answer to the right read; the sender must agree.
+      const built = await twoGateways()
+      const otherTopics = buildTopics({ ...IDENTITY, macAddress: OTHER })
+      const writing = built.session.publishRecirculationSchedule(otherId, false)
+      const outcome = expect(writing).rejects.toThrow(/clientID missing or not this gateway\); nothing sent/)
+      await drain()
+      built.connection.deliver(`cmd/1/navilink-${OTHER}/res/channelinfo`, npeWeekly)
+      await drain()
+      answer(built, (frame) => {
+        frame.sessionID = String(published(built, otherTopics.scheduleRequest).at(-1)?.sessionID).slice(0, 10)
+        frame.response.macAddress = OTHER
+      })
+      await jest.advanceTimersByTimeAsync(30_000)
+      await outcome
+      expect(published(built, otherTopics.scheduleControl)).toHaveLength(0)
+      jest.useRealTimers()
+      await built.session.stop()
+    })
+
+    it('subscribes the one schedule answer topic once for both gateways', async () => {
+      // The answer topic is this session's own and names no gateway; the
+      // answers are told apart by the MAC they name.
+      const built = await twoGateways()
+      expect(built.connection.subscribed.filter((topic) => topic.endsWith('/weeklyschedule')))
+        .toEqual([scheduleAnswers(built.connection)])
+      await built.session.stop()
+    })
+
+    it('refuses presses on both gateways when that topic is refused, with one warning', async () => {
       const rest = fakeRest({ devices: [listedDevice(), listedDevice({ macAddress: OTHER, deviceName: 'Garage' })] })
       const built = await started({
         rest,
         devices: [scheduled, { ...scheduled, id: otherId, name: 'Garage' }],
         onConnection: (connection) => {
-          connection.refuseSubscriptions = [`cmd/1/navilink-${OTHER}/res/weeklyschedule`]
+          connection.refuseSubscriptions = [scheduleAnswers(connection)]
         },
       })
       await drain()
-      expect(built.connection.subscribed).toContain(`cmd/1/navilink-${MAC}/res/weeklyschedule`)
-      await expect(built.session.publishRecirculationSchedule(otherId, false))
-        .rejects.toThrow(/schedule topics unavailable/)
-      expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule unavailable')))
+      for (const id of [DEVICE_ID, otherId]) {
+        await expect(built.session.publishRecirculationSchedule(id, false))
+          .rejects.toThrow(/schedule topics unavailable/)
+      }
+      expect(built.log.calls.filter((line) => line.startsWith('warn') && line.includes('recirculation schedule switch is unavailable')))
         .toHaveLength(1)
       await built.session.stop()
     })

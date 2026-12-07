@@ -30,7 +30,7 @@
  * never been told about, in a response nobody anticipated.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.REDACTED = void 0;
+exports.LOG_UNSAFE_CHARACTERS = exports.REDACTED = void 0;
 exports.redactSecrets = redactSecrets;
 exports.redactObject = redactObject;
 exports.maskMacsIn = maskMacsIn;
@@ -38,6 +38,13 @@ exports.maskEmail = maskEmail;
 exports.maskMac = maskMac;
 /** Replacement written in place of any matched secret. */
 exports.REDACTED = '[redacted]';
+/**
+ * Characters a log line must not carry: the C0 and C1 control characters,
+ * DEL, and the bidirectional overrides and isolates that make a line read
+ * differently from what it contains. Text from the cloud or from another
+ * client's frame reaches the log, so it is scrubbed of these first.
+ */
+exports.LOG_UNSAFE_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 /**
  * Query parameters whose values are credentials.
  *

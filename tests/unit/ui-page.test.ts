@@ -591,6 +591,19 @@ describe('signing in', () => {
     expect(page.savedDevices()[0]?.recirculationSchedule).toBe(false)
   })
 
+  it('writes no schedule switch setting for an appliance the row is not offered on', async () => {
+    // Saving the page must not add a key to the configuration that the user
+    // was never shown.
+    const request = jest.fn().mockResolvedValue({ devices: [discovered()] })
+    const page = await load({ request })
+    page.byId('email').value = 'someone@example.com'
+    page.byId('password').value = 'hunter2'
+    page.byId('discover').fire('click')
+    await page.settle()
+    expect(page.savedDevices()).toHaveLength(1)
+    expect(page.savedDevices()[0]).not.toHaveProperty('recirculationSchedule')
+  })
+
   it('leaves an unsaved recirculation schedule switch out until a sign-in says what the appliance is', async () => {
     // Greyed out, its reason would be untrue of most appliances: a combi has
     // no recirculation setting to be None or HotButton.

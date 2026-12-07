@@ -533,6 +533,18 @@ describe('the recirculation schedule switch', () => {
     )
   })
 
+  it('keeps control characters from a refusal reason out of the log', async () => {
+    // A refusal can quote a key from a frame. The log line is sanitised like
+    // every other write failure, so it cannot forge a second line.
+    const { built } = build()
+    built.failNextControl(new ControlRejectedError('weekly schedule not trusted (bad\nwarn forged line); nothing sent'))
+    await on(built).write(false)
+    await settle()
+    const failure = built.log.calls.find((line) => line.includes('schedule change failed'))
+    expect(failure).toBeDefined()
+    expect(failure).not.toContain('\n')
+  })
+
   it('follows a change made in the NaviLink app', () => {
     const { built, accessory } = build()
     accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')

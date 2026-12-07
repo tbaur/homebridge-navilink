@@ -108,7 +108,7 @@ The schedule's contents are never edited. The protocol has no command for the to
 - **Intelligent:** Navien's user guide says the heater will "detect DHW use for a week and repeat the detected cycle". That is a weekly schedule of its own making, so the toggle presumably turns it on and off as it does in Weekly. The schedule the plugin reads and writes back here is the one the app shows, and it is left unchanged. Not yet observed: what the pump does with the toggle off.
 - **Always:** the setting already recirculates all the time, so the toggle is expected to make no difference to the pump. Flipping it changes neither the setting nor the schedule.
 
-Tick it if yours is set to Weekly. In Intelligent it is safe and expected to work the same way; if you watch what the pump does with it off, please open an issue with what you see.
+Tick it if yours is set to Weekly. In Intelligent it is safe and expected to work the same way; if you watch what the pump does with it off, please open an issue with what you see. Attach only redacted output (`node scripts/capture-fixture.js --redact`), never a raw capture or your NaviLink email or password: see [Reporting Bugs](../CONTRIBUTING.md#reporting-bugs).
 
 Its state comes from `weeklyControl`. The HotButton switch's check (`onDemandUse: 1`) is a different setting, which is why that switch is not offered on a heater in a pump mode.
 

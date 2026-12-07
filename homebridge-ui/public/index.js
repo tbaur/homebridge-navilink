@@ -306,6 +306,14 @@
       // answer to a question the entry already answers.
       delete entry[LEGACY_SENSORS]
       for (const accessory of ACCESSORIES) {
+        if (accessory.families && !familyAllows(accessory, device)) {
+          // A row this card does not show. The configuration gets no key the
+          // user was never offered; one it already has is turned off.
+          if (accessory.key in entry) {
+            entry[accessory.key] = false
+          }
+          continue
+        }
         const available = !accessory.requires || device.capabilities[accessory.requires] === true
         entry[accessory.key] = device[accessory.key] === true && available
       }

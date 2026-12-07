@@ -64,7 +64,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 function forLog(value) {
     const text = typeof value === 'string' ? value : String(value);
-    const sanitized = text.replace(ALL_CONTROL_CHARACTERS, '\uFFFD');
+    const sanitized = text.replace(redact_1.LOG_UNSAFE_CHARACTERS, '\uFFFD');
     return sanitized.length > settings_1.MAX_LOG_FIELD_LENGTH
         ? `${sanitized.slice(0, settings_1.MAX_LOG_FIELD_LENGTH)}\u2026`
         : sanitized;

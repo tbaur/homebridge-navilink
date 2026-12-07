@@ -59,6 +59,14 @@ const SCHEDULE_OFF = 2;
  * the milliseconds it is sent to seconds: ten digits.
  */
 const SESSION_ID_ECHO_MIN = 10;
+/** How many reasons a refused schedule answer's log line lists. */
+const SCHEDULE_PROBLEMS_SHOWN = 5;
+/** The first few reasons, and how many more: a crafted frame could carry thousands. */
+function summarizeProblems(problems) {
+    const shown = problems.slice(0, SCHEDULE_PROBLEMS_SHOWN);
+    const more = problems.length - shown.length;
+    return `${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
+}
 /**
  * The broker dropped the connection over an optional subscription.
  *
@@ -162,6 +170,14 @@ class NaviLinkSession {
     controlGate;
     /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
     scheduleSubscribed = new Set();
+    /**
+     * Whether the gateways' command topics are subscribed on this connection.
+     * Without them a schedule press cannot see the NaviLink app's schedule
+     * writes, and so cannot stop for one.
+     */
+    commandsSubscribed = false;
+    /** True once a schedule press has been warned about going ahead without the command topics. */
+    warnedScheduleUnguarded = false;
     /** Schedule presses waiting to be written, per gateway MAC. */
     scheduleQueues = new Map();
     /** The schedule read waiting for its answer, per gateway MAC. */
@@ -419,6 +435,11 @@ class NaviLinkSession {
     async writeScheduleFlag(mac, channelNumber, on) {
         // Refused up front during a lockout, before anything is read.
         this.controlGate.check(mac);
+        if (!this.commandsSubscribed && !this.warnedScheduleUnguarded) {
+            this.warnedScheduleUnguarded = true;
+            this.log.warn(`${this.nameFor(mac, channelNumber)}: the gateway's command topics are not subscribed, so a schedule `
+                + 'saved in the NaviLink app during a press cannot be seen; a press at that moment could undo it');
+        }
         const writesSeen = this.scheduleWritesSeen.get(mac) ?? 0;
         // The setting at the heater can change at any time, and #79's captures
         // show `onDemandUse` changing with it, so the description is fetched
@@ -574,27 +595,56 @@ class NaviLinkSession {
         if (sessionId === undefined) {
             throw new utils_1.ControlRejectedError('internal: schedule read has no sessionID; nothing sent');
         }
+        const waiter = { channelNumber, sessionId, resolve: () => undefined, refused: undefined };
         const answered = new Promise((resolve) => {
-            this.scheduleWaiters.set(mac, { channelNumber, sessionId, resolve });
+            waiter.resolve = resolve;
         });
+        this.scheduleWaiters.set(mac, waiter);
         try {
             await connection.publish(request.topic, request.payload, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
             const frame = await (0, utils_1.raceTimeout)(answered, settings_1.STATUS_RESPONSE_TIMEOUT_MS);
             if (frame === utils_1.TIMED_OUT) {
-                throw new utils_1.ControlRejectedError('weekly schedule did not arrive; nothing sent');
+                throw new utils_1.ControlRejectedError(waiter.refused === undefined
+                    ? 'weekly schedule did not arrive; nothing sent'
+                    : `weekly schedule not trusted (${summarizeProblems(waiter.refused)}); nothing sent`);
             }
             if (frame === SCHEDULE_READ_ABANDONED) {
                 throw new utils_1.ControlRejectedError('the connection closed during the schedule read; nothing sent');
             }
-            const parsed = (0, schedule_1.parseWeeklySchedule)(frame);
-            if (!parsed.ok) {
-                throw new utils_1.ControlRejectedError(`weekly schedule not trusted (${parsed.problems.join('; ')}); nothing sent`);
+            // Checked again here, though only an answer that passed is handed over:
+            // this is the week that gets written.
+            const parsed = (0, schedule_1.parseScheduleAnswer)(frame);
+            const problems = [...(parsed.ok ? [] : parsed.problems), ...this.scheduleAnswerSenderProblems(mac, frame)];
+            if (!parsed.ok || problems.length > 0) {
+                throw new utils_1.ControlRejectedError(`weekly schedule not trusted (${summarizeProblems(problems)}); nothing sent`);
             }
             return { days: parsed.schedule.days, weeklyControl: parsed.schedule.weeklyControl };
         }
         finally {
-            this.scheduleWaiters.delete(mac);
+            if (this.scheduleWaiters.get(mac) === waiter) {
+                this.scheduleWaiters.delete(mac);
+            }
         }
+    }
+    /**
+     * Why a schedule answer is not from this gateway, if it is not.
+     *
+     * The recorded answer names its sender, `clientID: navilink-{mac}`, and its
+     * appliance, `response.macAddress`. Both must name the gateway the read was
+     * sent to: the week from this answer is written back to that gateway.
+     */
+    scheduleAnswerSenderProblems(mac, frame) {
+        const root = (0, utils_1.asRecord)(frame);
+        const named = (0, utils_1.asNonEmptyString)((0, utils_1.asRecord)(root?.response)?.macAddress)?.toLowerCase();
+        const sender = (0, utils_1.asNonEmptyString)(root?.clientID)?.toLowerCase();
+        const problems = [];
+        if (named !== mac.toLowerCase()) {
+            problems.push('macAddress missing or names another appliance');
+        }
+        if (sender !== `navilink-${mac.toLowerCase()}`) {
+            problems.push('clientID missing or not this gateway');
+        }
+        return problems;
     }
     /**
      * End every schedule press that is waiting on an answer.
@@ -865,7 +915,7 @@ class NaviLinkSession {
     async openConnection(tokens) {
         // Each drop over an optional group leaves that group out of the next try,
         // so there can be one try more than there are groups.
-        const tries = 3 + this.gateways.size;
+        const tries = 4;
         let connection;
         for (let attempt = 1; connection === undefined; attempt += 1) {
             try {
@@ -935,16 +985,19 @@ class NaviLinkSession {
         await connection.subscribe(topics);
         const gateways = [...this.gateways.values()];
         await this.subscribeOptionalGroup(connection, 'sessions', [...new Set(gateways.flatMap((gateway) => gateway.topics.accountStatusSubscriptions))], 'a change made in the NaviLink app will cost a status request');
-        await this.subscribeOptionalGroup(connection, 'commands', gateways.flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app may wait for the next status poll');
-        // Per gateway, and only for one with a schedule switch: an account that
-        // never asked for the switch must not be put at risk by its topics, and
-        // one gateway's refusal must not take the switch away from another.
+        // False until granted on this connection, including when the SUBSCRIBE throws.
+        this.commandsSubscribed = false;
+        this.commandsSubscribed = await this.subscribeOptionalGroup(connection, 'commands', gateways.flatMap((gateway) => gateway.topics.commandSubscriptions), 'changes made in the NaviLink app may wait for the next status poll');
+        // Only for a gateway with a schedule switch: an account that never asked
+        // for the switch must not be put at risk by its topics. The answer topic
+        // is this session's own, which names no gateway, so one SUBSCRIBE covers
+        // every gateway with the switch, and its answers are told apart by the
+        // MAC they name.
         this.scheduleSubscribed.clear();
-        for (const gateway of gateways) {
-            const mac = gateway.listed.macAddress;
-            const wanted = this.options.devices.some((device) => device.recirculationSchedule && (0, identity_1.parseDeviceId)(device.id)?.mac === mac);
-            if (wanted && await this.subscribeOptionalGroup(connection, `schedule:${mac}`, gateway.topics.scheduleSubscriptions, `${this.nameFor(mac)}: recirculation schedule unavailable`)) {
-                this.scheduleSubscribed.add(mac);
+        const scheduled = gateways.filter((gateway) => this.options.devices.some((device) => device.recirculationSchedule && (0, identity_1.parseDeviceId)(device.id)?.mac === gateway.listed.macAddress));
+        if (scheduled.length > 0 && await this.subscribeOptionalGroup(connection, 'schedule', [...new Set(scheduled.flatMap((gateway) => gateway.topics.scheduleSubscriptions))], 'the recirculation schedule switch is unavailable')) {
+            for (const gateway of scheduled) {
+                this.scheduleSubscribed.add(gateway.listed.macAddress);
             }
         }
     }
@@ -1140,7 +1193,7 @@ class NaviLinkSession {
                 this.handleCommand(gateway, frame);
                 return;
             case 'weeklyschedule':
-                this.handleWeeklySchedule(gateway, frame);
+                this.handleWeeklySchedule(gateway, topic, frame);
                 return;
             case 'connection':
                 this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: gateway connection event`);
@@ -1156,8 +1209,13 @@ class NaviLinkSession {
      * a setpoint changed elsewhere reaches HomeKit without being asked for.
      */
     gatewayFor(topic, frame) {
+        // The gateway's own topics name it as their third segment,
+        // `cmd/{dt}/navilink-{mac}/...`. Matched as a whole segment there, not
+        // anywhere in the topic: another client's session topic can carry the
+        // same text in its client id.
+        const topicGateway = topic.split('/')[2];
         for (const [mac, gateway] of this.gateways) {
-            if (topic.includes(`navilink-${mac}`)) {
+            if (topicGateway === `navilink-${mac}`) {
                 return gateway;
             }
         }
@@ -1199,11 +1257,17 @@ class NaviLinkSession {
      * would undo the edit. An answer for another channel is not this read's
      * answer either.
      */
-    handleWeeklySchedule(gateway, frame) {
+    handleWeeklySchedule(gateway, topic, frame) {
         const mac = gateway.listed.macAddress;
         const waiter = this.scheduleWaiters.get(mac);
         if (waiter === undefined) {
             this.log.debug(`${this.nameFor(mac)}: unrequested weekly schedule`);
+            return;
+        }
+        // The read nominates this session's own topic, and that is the only place
+        // the answer has been seen.
+        if (!topic.startsWith(gateway.topics.sessionAnswers)) {
+            this.log.debug(`${this.nameFor(mac)}: weekly schedule not on this session's topic; ignored`);
             return;
         }
         const echoed = (0, utils_1.asNonEmptyString)((0, utils_1.asRecord)(frame)?.sessionID);
@@ -1211,12 +1275,19 @@ class NaviLinkSession {
             this.log.debug(`${this.nameFor(mac)}: weekly schedule answering another request; ignored`);
             return;
         }
-        // An answer that does not validate, the channel number included, is
-        // handed over all the same, so the read fails saying why rather than
-        // waiting out its timer. One that validates for another channel is not
-        // this read's answer.
-        const parsed = (0, schedule_1.parseWeeklySchedule)(frame);
+        const parsed = (0, schedule_1.parseScheduleAnswer)(frame);
         if (parsed.ok && parsed.schedule.channelNumber !== waiter.channelNumber) {
+            // Valid, but for another channel: not this read's answer.
+            return;
+        }
+        // Only an answer the write could use ends the read. The echo is just the
+        // current second, so a frame that matches it proves little, and one that
+        // fails a check must not end a read the real answer may still settle. If
+        // none does, the timeout says why this one was refused.
+        const problems = [...(parsed.ok ? [] : parsed.problems), ...this.scheduleAnswerSenderProblems(mac, frame)];
+        if (problems.length > 0) {
+            waiter.refused = problems;
+            this.log.debug(`${this.nameFor(mac)}: weekly schedule answer refused (${summarizeProblems(problems)})`);
             return;
         }
         this.scheduleWaiters.delete(mac);

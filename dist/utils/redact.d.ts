@@ -31,6 +31,13 @@
 /** Replacement written in place of any matched secret. */
 export declare const REDACTED = "[redacted]";
 /**
+ * Characters a log line must not carry: the C0 and C1 control characters,
+ * DEL, and the bidirectional overrides and isolates that make a line read
+ * differently from what it contains. Text from the cloud or from another
+ * client's frame reaches the log, so it is scrubbed of these first.
+ */
+export declare const LOG_UNSAFE_CHARACTERS: RegExp;
+/**
  * Remove anything credential-shaped from a string.
  *
  * Safe to apply to text that contains no secrets: it is a no-op on those, so it

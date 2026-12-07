@@ -177,6 +177,19 @@ describe('classifyTopic', () => {
     expect(classifyTopic(`${GATEWAY}control/weeklyschedule`)).toBe('command')
   })
 
+  it.each(['channelstatus', 'channelinfo', 'controlfail', 'weeklyschedule'])(
+    'never reads a frame under the control topic as an answer, even control/res/%s',
+    (kind) => {
+      // The control subscription covers everything below control, where any
+      // client can publish. Only the gateway answers, and not there.
+      expect(classifyTopic(`${GATEWAY}control/res/${kind}`)).toBe('other')
+    },
+  )
+
+  it('still reads an answer to a client whose id happens to be "control"', () => {
+    expect(classifyTopic('cmd/1/200000/100000/control/res/channelstatus')).toBe('channelstatus')
+  })
+
   it('does not read a request as its answer', () => {
     // Another client's request ends in the same word as the answer to it.
     expect(classifyTopic(`${GATEWAY}status/channelstatus`)).toBe('other')

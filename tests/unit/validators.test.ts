@@ -75,6 +75,13 @@ describe('forLog', () => {
     expect(result).toBe('Boiler\uFFFD[warn] a line nobody wrote')
   })
 
+  it('replaces C1 controls and the bidi overrides that make a line read differently', () => {
+    // Text from another client's frame can reach the log.
+    const result = forLog('Boiler\u009B31m\u202Eenil\u2066x\u2069\u200F')
+
+    expect(result).toBe('Boiler\uFFFD31m\uFFFDenil\uFFFDx\uFFFD\uFFFD')
+  })
+
   it('caps one very long name so it cannot bury the rest of the log', () => {
     const result = forLog('B'.repeat(MAX_LOG_FIELD_LENGTH + 50))
 

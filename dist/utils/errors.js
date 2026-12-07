@@ -61,7 +61,7 @@ function describeError(error) {
         current = current instanceof Error ? current.cause : undefined;
     }
     const joined = parts.length > 0 ? parts.join(': ') : 'unknown error';
-    const sanitized = (0, redact_1.redactSecrets)(joined).replace(/[\u0000-\u001F\u007F]/g, '\uFFFD');
+    const sanitized = (0, redact_1.redactSecrets)(joined).replace(redact_1.LOG_UNSAFE_CHARACTERS, '\uFFFD');
     return sanitized.length > MAX_DESCRIPTION_LENGTH
         ? `${sanitized.slice(0, MAX_DESCRIPTION_LENGTH)}\u2026`
         : sanitized;

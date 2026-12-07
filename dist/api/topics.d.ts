@@ -145,6 +145,8 @@ export declare function buildTopics(identity: TopicIdentity): GatewayTopics;
  * write ends in the same word as the `res/weeklyschedule` answer; read by its
  * last segment alone, the app's write would pass for the appliance's answer,
  * and could be taken as the schedule a write of ours is built from. Anything
- * under `control` is a `command`, never an answer.
+ * under a gateway's `control` is a `command` or ignored, never an answer,
+ * even one ending `res/{kind}`: a client can publish there, and only the
+ * gateway answers.
  */
 export declare function classifyTopic(topic: string): FrameKind;

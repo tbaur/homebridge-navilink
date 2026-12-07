@@ -9,7 +9,7 @@
  * and that anything short of exact is refused rather than repaired.
  */
 
-import { parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
+import { parseScheduleAnswer, parseWeeklySchedule, type ScheduleDay } from '../../src/api/schedule'
 import scheduleFrame from '../fixtures/npe-240a2.weeklyschedule.json'
 
 type Frame = typeof scheduleFrame
@@ -69,6 +69,15 @@ describe('parseWeeklySchedule, on a recorded answer', () => {
     expect(problemsOf(frame)).toEqual(['day 1 slot 0: unknown key "surprise"'])
   })
 
+  it('names an unknown key safely: short, and without characters that would bend a log line', () => {
+    const frame = edited((copy) => {
+      Object.assign(list(copy)[0]!.schdList[0]!, { [`bad\u202Ekey\u0085${'x'.repeat(100)}`]: 1 })
+    })
+    const [problem] = problemsOf(frame)
+    expect(problem).not.toMatch(/[\u0085\u202E]/)
+    expect(problem!.length).toBeLessThan(80)
+  })
+
   it('refuses a day with a key it does not know', () => {
     const frame = edited((copy) => {
       Object.assign(list(copy)[1]!, { holiday: 1 })
@@ -108,6 +117,21 @@ describe('parseWeeklySchedule, on the app\'s own write', () => {
   })
 })
 
+describe('parseScheduleAnswer', () => {
+  it('accepts the answer an NPE2 actually sent', () => {
+    expect(parseScheduleAnswer(scheduleFrame).ok).toBe(true)
+  })
+
+  it.each([
+    ['the app\'s write', { request: { control: { channelNumber: 1, weeklyControl: 2, weeklyScheduleList: [] } } }],
+    ['a bare list', { weeklySchdList: [] }],
+    ['a response with the write spelling', { response: { weeklySchedule: { channelNumber: 1, channel: { weeklyScheduleList: [] } } } }],
+  ])('refuses %s, which is not shaped as an answer', (_label, frame) => {
+    const parsed = parseScheduleAnswer(frame)
+    expect(parsed.ok ? [] : parsed.problems).toEqual(['not shaped as a weekly schedule answer'])
+  })
+})
+
 describe('parseWeeklySchedule refuses rather than repairs', () => {
   it('refuses a frame with no schedule in it', () => {
     expect(problemsOf({ response: {} })).toEqual(['no weekly schedule list in the frame'])
@@ -139,6 +163,30 @@ describe('parseWeeklySchedule refuses rather than repairs', () => {
       Object.assign(copy.response.weeklySchedule.channel, { channelNumber: 2 })
     })
     expect(problemsOf(frame)).toEqual(['two different channelNumbers'])
+  })
+
+  it('refuses a totalDayCount that is an object, without throwing on it', () => {
+    // String() on a parsed object whose toString is not a function throws.
+    const frame = edited((copy) => {
+      (copy.response.weeklySchedule.channel as { totalDayCount: unknown }).totalDayCount = { toString: 1, valueOf: 1 }
+    })
+    expect(problemsOf(frame)).toEqual(['totalDayCount object but 7 days listed'])
+  })
+
+  it('refuses a day with more slots than any week the app writes', () => {
+    const frame = edited((copy) => {
+      const day = list(copy)[0]!
+      day.schdList = Array.from({ length: 49 }, (_unused, index) => ({ num: index + 1, hh: 6, mm: 0, flag: 1 }))
+      day.schdCnt = 49
+    })
+    expect(problemsOf(frame)).toEqual(['day 1: 49 slots, more than 48'])
+  })
+
+  it('refuses slots that are not numbered 1, 2, 3 in order', () => {
+    const frame = edited((copy) => {
+      list(copy)[1]!.schdList[0]!.num = 2
+    })
+    expect(problemsOf(frame)).toEqual(['day 2 slot 0: num 2 out of sequence'])
   })
 
   it('refuses when totalDayCount disagrees with the list', () => {

@@ -49,7 +49,7 @@
 import type { CharacteristicValue, Service } from 'homebridge'
 
 import type { ChannelObservation, RefreshReason } from '../types'
-import { ControlRejectedError, describeError, forLog } from '../utils'
+import { describeError, forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
 import { PressHold } from './press-hold'
@@ -138,8 +138,9 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
           this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
         }
       } catch (error) {
-        const detail = error instanceof ControlRejectedError ? error.message : describeError(error)
-        this.warnWriteFailure(`schedule change failed: ${detail}`)
+        // Sanitised like every other write failure: the reason can carry text
+        // from a frame.
+        this.warnWriteFailure(`schedule change failed: ${describeError(error)}`)
         if (isLatest()) {
           this.writing = undefined
           this.hold.end()

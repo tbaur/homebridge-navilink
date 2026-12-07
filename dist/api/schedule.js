@@ -39,8 +39,16 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseWeeklySchedule = parseWeeklySchedule;
+exports.parseScheduleAnswer = parseScheduleAnswer;
 const records_1 = require("../utils/records");
+const redact_1 = require("../utils/redact");
 const DAYS_IN_WEEK = 7;
+/**
+ * The most slots one day may have. The recorded week has six; this is far
+ * above anything the app offers, and only bounds a frame that would
+ * otherwise be copied into a write whatever its size.
+ */
+const MAX_SLOTS_PER_DAY = 48;
 /** The keys each level may carry, as recorded on an NPE-240A2 and as the app writes them. */
 const KNOWN_KEYS = {
     /** `response.weeklySchedule` in a read answer. */
@@ -60,7 +68,7 @@ function reportUnknown(problems, where, record, known) {
         return;
     }
     for (const key of unknownKeys(record, known)) {
-        problems.push(`${where}: unknown key ${JSON.stringify(key)}`);
+        problems.push(`${where}: unknown key ${shown(key)}`);
     }
 }
 /**
@@ -85,7 +93,7 @@ function parseWeeklySchedule(frame) {
     reportUnknown(problems, 'channel', channel, KNOWN_KEYS.channel);
     const totalDayCount = channel?.totalDayCount;
     if (totalDayCount !== undefined && totalDayCount !== raw.length) {
-        problems.push(`totalDayCount ${String(totalDayCount)} but ${raw.length} days listed`);
+        problems.push(`totalDayCount ${shown(totalDayCount)} but ${raw.length} days listed`);
     }
     if (raw.length !== DAYS_IN_WEEK) {
         problems.push(`expected ${DAYS_IN_WEEK} days, got ${raw.length}`);
@@ -100,7 +108,7 @@ function parseWeeklySchedule(frame) {
         }
         const dayNumber = day.day;
         if (!isIntegerIn(dayNumber, 1, DAYS_IN_WEEK)) {
-            problems.push(`entry ${index}: day ${JSON.stringify(dayNumber)} is not 1-7`);
+            problems.push(`entry ${index}: day ${shown(dayNumber)} is not 1-7`);
             return;
         }
         if (seen.has(dayNumber)) {
@@ -113,8 +121,12 @@ function parseWeeklySchedule(frame) {
             problems.push(`day ${dayNumber}: no slot list`);
             return;
         }
+        if (day.schdList.length > MAX_SLOTS_PER_DAY) {
+            problems.push(`day ${dayNumber}: ${day.schdList.length} slots, more than ${MAX_SLOTS_PER_DAY}`);
+            return;
+        }
         if (day.schdCnt !== day.schdList.length) {
-            problems.push(`day ${dayNumber}: schdCnt ${JSON.stringify(day.schdCnt)} but ${day.schdList.length} slots`);
+            problems.push(`day ${dayNumber}: schdCnt ${shown(day.schdCnt)} but ${day.schdList.length} slots`);
         }
         const slots = [];
         day.schdList.forEach((candidate, slotIndex) => {
@@ -138,6 +150,12 @@ function parseWeeklySchedule(frame) {
                 }
             }
             if (problems.length > before) {
+                return;
+            }
+            // Numbered from 1 in order, as every recorded day is. Anything else is
+            // not a week the app wrote.
+            if (slot.num !== slotIndex + 1) {
+                problems.push(`${where}: num ${String(slot.num)} out of sequence`);
                 return;
             }
             // Copied field by field, so nothing the appliance added rides along
@@ -167,6 +185,21 @@ function parseWeeklySchedule(frame) {
     };
 }
 /**
+ * Read a weekly schedule out of an answer to a read, and nothing else.
+ *
+ * {@link parseWeeklySchedule} also reads the app's write, so a test can
+ * compare the two. An answer must be shaped as the recorded one is,
+ * `response.weeklySchedule.channel.weeklySchdList`: a frame shaped as a
+ * write, or a bare list, is not an answer whatever topic it came on.
+ */
+function parseScheduleAnswer(frame) {
+    const channel = (0, records_1.asRecord)((0, records_1.asRecord)((0, records_1.asRecord)((0, records_1.asRecord)(frame)?.response)?.weeklySchedule)?.channel);
+    if (channel === undefined || !Array.isArray(channel.weeklySchdList)) {
+        return { ok: false, problems: ['not shaped as a weekly schedule answer'] };
+    }
+    return parseWeeklySchedule(frame);
+}
+/**
  * The channel the frame names, or undefined with the problem recorded.
  *
  * An answer is matched to its read by channel, so it must say which one. The
@@ -186,6 +219,26 @@ function readChannelNumber(wrapper, channel, problems) {
     }
     return first;
 }
+/**
+ * A value from the frame, short and safe to put in a reason.
+ *
+ * Not `String()`, which throws on a parsed object whose `toString` is not a
+ * function, and not `JSON.stringify()` of the whole value, which a crafted
+ * frame can make as long as it likes. A string is scrubbed of the characters
+ * a log line must not carry, since a reason is logged wherever it ends up.
+ */
+function shown(value) {
+    if (typeof value === 'string') {
+        const short = value.length > SHOWN_LENGTH ? `${value.slice(0, SHOWN_LENGTH)}\u2026` : value;
+        return JSON.stringify(short.replace(redact_1.LOG_UNSAFE_CHARACTERS, '\uFFFD'));
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
+        return String(value);
+    }
+    return typeof value;
+}
+/** Longest string {@link shown} quotes. */
+const SHOWN_LENGTH = 40;
 function isIntegerIn(value, min, max) {
     return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 }

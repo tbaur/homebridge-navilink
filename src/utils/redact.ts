@@ -33,6 +33,14 @@
 export const REDACTED = '[redacted]'
 
 /**
+ * Characters a log line must not carry: the C0 and C1 control characters,
+ * DEL, and the bidirectional overrides and isolates that make a line read
+ * differently from what it contains. Text from the cloud or from another
+ * client's frame reaches the log, so it is scrubbed of these first.
+ */
+export const LOG_UNSAFE_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
+
+/**
  * Query parameters whose values are credentials.
  *
  * `X-Amz-Security-Token` is the session token, `X-Amz-Credential` embeds the

@@ -127,8 +127,9 @@ class RecirculationScheduleAccessory extends base_accessory_1.BaseAccessory {
                 }
             }
             catch (error) {
-                const detail = error instanceof utils_1.ControlRejectedError ? error.message : (0, utils_1.describeError)(error);
-                this.warnWriteFailure(`schedule change failed: ${detail}`);
+                // Sanitised like every other write failure: the reason can carry text
+                // from a frame.
+                this.warnWriteFailure(`schedule change failed: ${(0, utils_1.describeError)(error)}`);
                 if (isLatest()) {
                     this.writing = undefined;
                     this.hold.end();

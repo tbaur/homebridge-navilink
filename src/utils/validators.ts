@@ -43,7 +43,7 @@ import type {
   ResolvedAccessory,
   ResolvedDevice,
 } from '../types'
-import { maskMac } from './redact'
+import { LOG_UNSAFE_CHARACTERS, maskMac } from './redact'
 
 /** Platform-wide settings after validation and defaulting. */
 export interface ResolvedPlatformOptions {
@@ -106,7 +106,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  */
 export function forLog(value: unknown): string {
   const text = typeof value === 'string' ? value : String(value)
-  const sanitized = text.replace(ALL_CONTROL_CHARACTERS, '\uFFFD')
+  const sanitized = text.replace(LOG_UNSAFE_CHARACTERS, '\uFFFD')
   return sanitized.length > MAX_LOG_FIELD_LENGTH
     ? `${sanitized.slice(0, MAX_LOG_FIELD_LENGTH)}\u2026`
     : sanitized

@@ -32,6 +32,11 @@ describe('describeError', () => {
       .toBe('fetch failed: getaddrinfo ENOTFOUND nlus.example.com (ENOTFOUND)')
   })
 
+  it('replaces control characters and bidi overrides from a message', () => {
+    expect(describeError(new Error('bad\nkey \u007F\u0085\u202Edrow')))
+      .toBe('bad\uFFFDkey \uFFFD\uFFFD\uFFFDdrow')
+  })
+
   it('walks a chain several levels deep', () => {
     const inner = new Error('ECONNRESET')
     const middle = new ConnectionError('websocket closed', { cause: inner })

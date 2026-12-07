@@ -160,6 +160,14 @@ export declare class NaviLinkSession {
     private readonly controlGate;
     /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
     private readonly scheduleSubscribed;
+    /**
+     * Whether the gateways' command topics are subscribed on this connection.
+     * Without them a schedule press cannot see the NaviLink app's schedule
+     * writes, and so cannot stop for one.
+     */
+    private commandsSubscribed;
+    /** True once a schedule press has been warned about going ahead without the command topics. */
+    private warnedScheduleUnguarded;
     /** Schedule presses waiting to be written, per gateway MAC. */
     private readonly scheduleQueues;
     /** The schedule read waiting for its answer, per gateway MAC. */
@@ -289,6 +297,14 @@ export declare class NaviLinkSession {
      * week written back.
      */
     private readWeeklySchedule;
+    /**
+     * Why a schedule answer is not from this gateway, if it is not.
+     *
+     * The recorded answer names its sender, `clientID: navilink-{mac}`, and its
+     * appliance, `response.macAddress`. Both must name the gateway the read was
+     * sent to: the week from this answer is written back to that gateway.
+     */
+    private scheduleAnswerSenderProblems;
     /**
      * End every schedule press that is waiting on an answer.
      *

@@ -18,7 +18,7 @@
  * error message or it does not reach it at all.
  */
 
-import { redactSecrets } from './redact'
+import { LOG_UNSAFE_CHARACTERS, redactSecrets } from './redact'
 
 /** Longest description produced, so a hostile endpoint cannot flood the log. */
 const MAX_DESCRIPTION_LENGTH = 300
@@ -61,7 +61,7 @@ export function describeError(error: unknown): string {
   }
   const joined = parts.length > 0 ? parts.join(': ') : 'unknown error'
 
-  const sanitized = redactSecrets(joined).replace(/[\u0000-\u001F\u007F]/g, '\uFFFD')
+  const sanitized = redactSecrets(joined).replace(LOG_UNSAFE_CHARACTERS, '\uFFFD')
   return sanitized.length > MAX_DESCRIPTION_LENGTH
     ? `${sanitized.slice(0, MAX_DESCRIPTION_LENGTH)}\u2026`
     : sanitized

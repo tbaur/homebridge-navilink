@@ -77,3 +77,12 @@ export type ParsedSchedule = {
  * to refuse: see the file header.
  */
 export declare function parseWeeklySchedule(frame: unknown): ParsedSchedule;
+/**
+ * Read a weekly schedule out of an answer to a read, and nothing else.
+ *
+ * {@link parseWeeklySchedule} also reads the app's write, so a test can
+ * compare the two. An answer must be shaped as the recorded one is,
+ * `response.weeklySchedule.channel.weeklySchdList`: a frame shaped as a
+ * write, or a bare list, is not an answer whatever topic it came on.
+ */
+export declare function parseScheduleAnswer(frame: unknown): ParsedSchedule;
