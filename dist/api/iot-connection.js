@@ -25,8 +25,11 @@ const mqtt_1 = require("./mqtt");
  * Open, connect and subscribe, trying both host signatures.
  *
  * Resolves with the first connection that is connected and subscribed. A
- * connection that fails is closed before the next is tried, so a refused
- * fallback never leaves a socket behind. Rejects with the last failure.
+ * wrong signature fails at connect, so only a failed connect moves on to the
+ * other one; a connection that was accepted and then failed to subscribe
+ * rejects with that failure. A connection that fails is closed first, so a
+ * refused fallback never leaves a socket behind. Rejects with the last
+ * failure.
  */
 async function openIotConnection(input) {
     let lastError;
@@ -34,16 +37,21 @@ async function openIotConnection(input) {
         const options = { ...input.options, signHostWithPort };
         const connection = input.createConnection?.(options) ?? new mqtt_1.MqttConnection(options);
         input.prepare(connection);
+        let connected = false;
         try {
             await connection.connect();
+            connected = true;
             await input.subscribe(connection);
             return connection;
         }
         catch (error) {
             lastError = error;
             connection.close();
-            input.log.debug(`${labels_1.MQTT_CHANNEL} connect failed with host${signHostWithPort ? ':443' : ''} signature: `
+            input.log.debug(`${labels_1.MQTT_CHANNEL} ${connected ? 'subscribe' : 'connect'} failed with host${signHostWithPort ? ':443' : ''} signature: `
                 + (0, errors_1.describeError)(error));
+            if (connected) {
+                throw error instanceof Error ? error : new Error((0, errors_1.describeError)(error));
+            }
         }
     }
     throw lastError instanceof Error ? lastError : new Error('could not open the MQTT connection');

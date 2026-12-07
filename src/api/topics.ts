@@ -62,6 +62,12 @@ export interface GatewayTopics {
   /** This session's own status answer topic. */
   sessionStatus: string
   /**
+   * The start of this session's own answer topics,
+   * `cmd/{deviceType}/{homeSeq}/{userSeq}/{clientId}/res/`. Unlike the
+   * account-wide ones, a frame here answers a request this session sent.
+   */
+  sessionAnswers: string
+  /**
    * The start of every session topic on this account,
    * `cmd/{deviceType}/{homeSeq}/{userSeq}/`. A status answer under it on any
    * client's topic but this one's is the gateway answering someone else.
@@ -172,6 +178,7 @@ export function buildTopics(identity: TopicIdentity): GatewayTopics {
     control: `${gateway}control`,
     prefixStatus: `${gateway}res/channelstatus`,
     sessionStatus: `${session}channelstatus`,
+    sessionAnswers: session,
     accountSessions: accountSessionsPrefix(identity),
     accountStatusSubscriptions: [`${accountSessionsPrefix(identity)}+/res/channelstatus`],
     // Both filters. By the MQTT spec `control/#` also matches `control`

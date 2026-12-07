@@ -78,6 +78,11 @@ export class FakeConnection {
    */
   unansweredSubscriptions: string[] = []
 
+  /** Topics whose SUBSCRIBE waits, granted, until {@link releaseHeld}. */
+  holdSubscriptions: string[] = []
+
+  private readonly held: (() => void)[] = []
+
   private messageHandler: ((message: MqttMessage) => void) | undefined
 
   private closeHandler: ((error: Error) => void) | undefined
@@ -113,8 +118,23 @@ export class FakeConnection {
     if (refused.length > 0) {
       return Promise.reject(new ProtocolError(`the broker refused ${refused.length} subscription(s)`))
     }
+    if (subscriptions.some((entry) => this.holdSubscriptions.includes(entry.topic))) {
+      return new Promise((resolve) => {
+        this.held.push(() => {
+          this.subscribed.push(...subscriptions.map((entry) => entry.topic))
+          resolve()
+        })
+      })
+    }
     this.subscribed.push(...subscriptions.map((entry) => entry.topic))
     return Promise.resolve()
+  }
+
+  /** Grant every SUBSCRIBE held by {@link holdSubscriptions}. */
+  releaseHeld(): void {
+    for (const release of this.held.splice(0)) {
+      release()
+    }
   }
 
   publish(topic: string, payload: string): Promise<void> {

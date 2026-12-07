@@ -26,14 +26,20 @@ export interface OpenIotConnectionInput {
     createConnection?: ((options: MqttConnectionOptions) => MqttConnection) | undefined;
     /** Wire handlers before connecting, so a message that arrives early is not missed. */
     prepare(connection: MqttConnection): void;
-    /** Subscribe once connected. A failure here moves on to the next signature. */
+    /**
+     * Subscribe once connected. A failure here is rethrown as it is: the
+     * connection was accepted, so the other signature would not help.
+     */
     subscribe(connection: MqttConnection): Promise<void>;
 }
 /**
  * Open, connect and subscribe, trying both host signatures.
  *
  * Resolves with the first connection that is connected and subscribed. A
- * connection that fails is closed before the next is tried, so a refused
- * fallback never leaves a socket behind. Rejects with the last failure.
+ * wrong signature fails at connect, so only a failed connect moves on to the
+ * other one; a connection that was accepted and then failed to subscribe
+ * rejects with that failure. A connection that fails is closed first, so a
+ * refused fallback never leaves a socket behind. Rejects with the last
+ * failure.
  */
 export declare function openIotConnection(input: OpenIotConnectionInput): Promise<MqttConnection>;

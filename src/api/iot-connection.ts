@@ -30,7 +30,10 @@ export interface OpenIotConnectionInput {
   createConnection?: ((options: MqttConnectionOptions) => MqttConnection) | undefined
   /** Wire handlers before connecting, so a message that arrives early is not missed. */
   prepare(connection: MqttConnection): void
-  /** Subscribe once connected. A failure here moves on to the next signature. */
+  /**
+   * Subscribe once connected. A failure here is rethrown as it is: the
+   * connection was accepted, so the other signature would not help.
+   */
   subscribe(connection: MqttConnection): Promise<void>
 }
 
@@ -38,8 +41,11 @@ export interface OpenIotConnectionInput {
  * Open, connect and subscribe, trying both host signatures.
  *
  * Resolves with the first connection that is connected and subscribed. A
- * connection that fails is closed before the next is tried, so a refused
- * fallback never leaves a socket behind. Rejects with the last failure.
+ * wrong signature fails at connect, so only a failed connect moves on to the
+ * other one; a connection that was accepted and then failed to subscribe
+ * rejects with that failure. A connection that fails is closed first, so a
+ * refused fallback never leaves a socket behind. Rejects with the last
+ * failure.
  */
 export async function openIotConnection(input: OpenIotConnectionInput): Promise<MqttConnection> {
   let lastError: unknown
@@ -47,17 +53,22 @@ export async function openIotConnection(input: OpenIotConnectionInput): Promise<
     const options: MqttConnectionOptions = { ...input.options, signHostWithPort }
     const connection = input.createConnection?.(options) ?? new MqttConnection(options)
     input.prepare(connection)
+    let connected = false
     try {
       await connection.connect()
+      connected = true
       await input.subscribe(connection)
       return connection
     } catch (error) {
       lastError = error
       connection.close()
       input.log.debug(
-        `${MQTT_CHANNEL} connect failed with host${signHostWithPort ? ':443' : ''} signature: `
+        `${MQTT_CHANNEL} ${connected ? 'subscribe' : 'connect'} failed with host${signHostWithPort ? ':443' : ''} signature: `
         + describeError(error),
       )
+      if (connected) {
+        throw error instanceof Error ? error : new Error(describeError(error))
+      }
     }
   }
   throw lastError instanceof Error ? lastError : new Error('could not open the MQTT connection')

@@ -124,13 +124,25 @@ export declare class NaviLinkSession {
     /** True after an unexpected drop, so the next connect is a recovery. */
     private liveWasDown;
     /**
-     * The optional subscriptions the broker has refused, by a failure code or
-     * by dropping the connection. Every later connect, the hourly credential
-     * refresh included, leaves them out, so a refusal is warned about once and
-     * can never stop the session connecting twice. A SUBSCRIBE that simply went
-     * unanswered is not a refusal, and is asked again on the next connect.
+     * Optional subscriptions the broker has refused: by a failure code, or by
+     * dropping the connection over them twice in a row. Every later connect,
+     * the hourly credential refresh included, leaves them out, so a refusal is
+     * warned about once and costs no further connects.
      */
-    private readonly refusedOptional;
+    private readonly optionalRefused;
+    /**
+     * Optional subscriptions the broker dropped a connection over since they
+     * were last granted. Once may be chance; a second time is taken as policy.
+     */
+    private readonly optionalDropped;
+    /** Optional subscriptions the next connection leaves out, after a drop over them. */
+    private readonly optionalSkipNext;
+    /**
+     * Optional subscriptions whose SUBSCRIBE went unanswered and has been
+     * warned about. A SUBSCRIBE that is not acknowledged in time is not a
+     * refusal and is asked again on every connect, but said once, not hourly.
+     */
+    private readonly optionalUnansweredWarned;
     /**
      * The last frame on a session topic. This session's own answers match two
      * subscriptions, its own topic and the account-wide one, and the broker
@@ -148,14 +160,6 @@ export declare class NaviLinkSession {
     private readonly controlGate;
     /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
     private readonly scheduleSubscribed;
-    /**
-     * Gateways whose schedule topics the broker refused, by a failure code or
-     * by dropping the connection. Not asked for again until a restart, so one
-     * refusal is one warning and one gateway's refusal leaves the others alone.
-     * A SUBSCRIBE that went unanswered is not a refusal: it is asked again on
-     * the next connect.
-     */
-    private readonly scheduleRefused;
     /** Schedule presses waiting to be written, per gateway MAC. */
     private readonly scheduleQueues;
     /** The schedule read waiting for its answer, per gateway MAC. */
@@ -353,28 +357,26 @@ export declare class NaviLinkSession {
     private connectionOptions;
     private subscribeAll;
     /**
-     * {@link subscribeOptional}, once per run for each group.
-     *
-     * When the broker drops the connection over a group, this attempt fails,
-     * and the next one, a moment later with the other signature, leaves the
-     * group out.
-     */
-    private subscribeOptionalGroup;
-    /**
-     * Subscribe to topics the session can do without.
+     * Subscribe to a group of topics the session can do without, and return
+     * whether the broker granted it on this connection.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
-     * and not fatal, unlike the status topics.
+     * and not fatal, unlike the status topics. What the broker did is
+     * remembered per group:
      *
-     * Returns `refused` only for a failure code: the broker's policy, which a
-     * reconnect will not change. A SUBSCRIBE that was not acknowledged in time
-     * on a connection that is still up returns `unanswered`; the topics go
-     * without for this connection and are asked for again on the next. A
-     * refusal that took the connection down is warned about the same way and
-     * then rethrown, because this connection cannot carry on; the caller makes
-     * sure the next one does not ask again.
+     * - A failure code is its policy, which a reconnect will not change: the
+     *   group is warned about once and not asked for again until a restart.
+     * - A SUBSCRIBE not acknowledged in time, on a connection that is still up,
+     *   is not a refusal: the group goes without on this connection and is
+     *   asked for again on the next. Warned about once, not at every hourly
+     *   reconnect.
+     * - A dropped connection may be the broker's answer to these topics, or
+     *   chance. The connection cannot carry on, so this throws
+     *   {@link OptionalSubscriptionDropped}, and the next connection, a moment
+     *   later, leaves the group out. The one after asks again; a second drop
+     *   over the group in a row is taken as a refusal.
      */
-    private subscribeOptional;
+    private subscribeOptionalGroup;
     private handleConnectionClosed;
     /** Wake {@link runForever} from {@link waitForSessionEnd}, if it is waiting. */
     private endSessionWait;
@@ -427,19 +429,23 @@ export declare class NaviLinkSession {
     /** {@link refreshAfterCommand}, from a timer: a failure is logged, never thrown. */
     private refreshAfterCommandLogged;
     /**
-     * Drop the pending ask, and its recheck, once the gateway has answered
-     * another client for a channel they cover.
+     * The gateway answered another client about one channel while an ask for
+     * it was pending: take that channel out of the ask, and confirm it once
+     * instead, {@link FOREIGN_COMMAND_RECHECK_MS} later.
      *
      * The plugin sees that answer on the gateway prefix where the gateway
      * answers every client (the NCB-240E), and on the app's own session topic
      * where it answers only the client that asked (the NPE-240A2), through the
-     * account-wide subscription. Either way it already carries the state, so
-     * asking would only repeat it. A change made from another account, or with
-     * the account-wide subscription refused, shows no answer, and the ask goes
-     * ahead. Per change, not remembered: a stray frame costs one refresh, not
-     * the feature.
+     * account-wide subscription. It may carry the new state. It may also be
+     * the answer to the app's poll sent just before the change, still carrying
+     * the old one, and nothing in the frame tells the two apart. So it is not
+     * the last word: one status request confirms it, where the ask would have
+     * sent one now and another five seconds later. Only the channel it is
+     * about: another channel the ask covers is still asked for. A change made
+     * from another account, or with the account-wide subscription refused,
+     * shows no answer, and the ask goes ahead.
      */
-    private cancelForeignRefresh;
+    private noteAnswerToAnotherClient;
     /** Ask for status on the channels another client's commands touched. */
     private refreshAfterCommand;
     /**

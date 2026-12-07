@@ -81,6 +81,7 @@ function buildTopics(identity) {
         control: `${gateway}control`,
         prefixStatus: `${gateway}res/channelstatus`,
         sessionStatus: `${session}channelstatus`,
+        sessionAnswers: session,
         accountSessions: accountSessionsPrefix(identity),
         accountStatusSubscriptions: [`${accountSessionsPrefix(identity)}+/res/channelstatus`],
         // Both filters. By the MQTT spec `control/#` also matches `control`

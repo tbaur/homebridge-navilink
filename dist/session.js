@@ -59,6 +59,25 @@ const SCHEDULE_OFF = 2;
  * the milliseconds it is sent to seconds: ten digits.
  */
 const SESSION_ID_ECHO_MIN = 10;
+/**
+ * The broker dropped the connection over an optional subscription.
+ *
+ * The connection itself was accepted, so the signature is right: the session
+ * connects again at once, leaving that group out, rather than treating this
+ * as an outage or trying the other signature.
+ */
+class OptionalSubscriptionDropped extends Error {
+    dropped;
+    constructor(dropped) {
+        super(`the broker closed the connection over an optional subscription: ${(0, utils_1.describeError)(dropped)}`);
+        this.dropped = dropped;
+        this.name = 'OptionalSubscriptionDropped';
+    }
+}
+/** Every channel either set names, as a new set; `all` if either is. */
+function unionChannels(a, b) {
+    return a === 'all' || b === 'all' ? 'all' : new Set([...a, ...b]);
+}
 /** The first entry of a map, in insertion order. */
 function firstEntry(map) {
     for (const entry of map) {
@@ -107,13 +126,25 @@ class NaviLinkSession {
     /** True after an unexpected drop, so the next connect is a recovery. */
     liveWasDown = false;
     /**
-     * The optional subscriptions the broker has refused, by a failure code or
-     * by dropping the connection. Every later connect, the hourly credential
-     * refresh included, leaves them out, so a refusal is warned about once and
-     * can never stop the session connecting twice. A SUBSCRIBE that simply went
-     * unanswered is not a refusal, and is asked again on the next connect.
+     * Optional subscriptions the broker has refused: by a failure code, or by
+     * dropping the connection over them twice in a row. Every later connect,
+     * the hourly credential refresh included, leaves them out, so a refusal is
+     * warned about once and costs no further connects.
      */
-    refusedOptional = new Set();
+    optionalRefused = new Set();
+    /**
+     * Optional subscriptions the broker dropped a connection over since they
+     * were last granted. Once may be chance; a second time is taken as policy.
+     */
+    optionalDropped = new Set();
+    /** Optional subscriptions the next connection leaves out, after a drop over them. */
+    optionalSkipNext = new Set();
+    /**
+     * Optional subscriptions whose SUBSCRIBE went unanswered and has been
+     * warned about. A SUBSCRIBE that is not acknowledged in time is not a
+     * refusal and is asked again on every connect, but said once, not hourly.
+     */
+    optionalUnansweredWarned = new Set();
     /**
      * The last frame on a session topic. This session's own answers match two
      * subscriptions, its own topic and the account-wide one, and the broker
@@ -131,14 +162,6 @@ class NaviLinkSession {
     controlGate;
     /** Gateways (by MAC) whose weekly-schedule answer topics are subscribed on this connection. */
     scheduleSubscribed = new Set();
-    /**
-     * Gateways whose schedule topics the broker refused, by a failure code or
-     * by dropping the connection. Not asked for again until a restart, so one
-     * refusal is one warning and one gateway's refusal leaves the others alone.
-     * A SUBSCRIBE that went unanswered is not a refusal: it is asked again on
-     * the next connect.
-     */
-    scheduleRefused = new Set();
     /** Schedule presses waiting to be written, per gateway MAC. */
     scheduleQueues = new Map();
     /** The schedule read waiting for its answer, per gateway MAC. */
@@ -607,6 +630,13 @@ class NaviLinkSession {
             let maxMs = settings_1.RECONNECT_BACKOFF_MAX_MS;
             try {
                 await this.establish();
+                if (!this.running) {
+                    // Stopped while connecting. `stop` closed what existed then; a
+                    // connection that came up after it must not stay open behind it.
+                    this.clearTimers();
+                    this.dropConnection();
+                    return;
+                }
                 this.hasWarnedNoGateway = false;
                 const establishedAt = this.now();
                 await this.waitForSessionEnd();
@@ -718,6 +748,9 @@ class NaviLinkSession {
         }
         await this.readFirmware(tokens.accessToken);
         await this.openConnection(tokens);
+        if (!this.running) {
+            return;
+        }
         this.scheduleRefresh(tokens);
         this.scheduleStatusPolling();
         for (const gateway of this.gateways.values()) {
@@ -830,15 +863,38 @@ class NaviLinkSession {
      * the close handler is attached.
      */
     async openConnection(tokens) {
-        const connection = await (0, iot_connection_1.openIotConnection)({
-            log: this.log,
-            options: this.connectionOptions(tokens),
-            createConnection: this.options.createConnection,
-            prepare: (candidate) => {
-                candidate.onMessage((message) => this.handleMessage(message.topic, message.payload));
-            },
-            subscribe: (candidate) => this.subscribeAll(candidate),
-        });
+        // Each drop over an optional group leaves that group out of the next try,
+        // so there can be one try more than there are groups.
+        const tries = 3 + this.gateways.size;
+        let connection;
+        for (let attempt = 1; connection === undefined; attempt += 1) {
+            try {
+                connection = await (0, iot_connection_1.openIotConnection)({
+                    log: this.log,
+                    options: this.connectionOptions(tokens),
+                    createConnection: this.options.createConnection,
+                    prepare: (candidate) => {
+                        candidate.onMessage((message) => this.handleMessage(message.topic, message.payload));
+                    },
+                    subscribe: (candidate) => this.subscribeAll(candidate),
+                });
+            }
+            catch (error) {
+                if (!(error instanceof OptionalSubscriptionDropped) || attempt >= tries) {
+                    throw error;
+                }
+                if (!this.running) {
+                    // Stopping: no reason to connect again, and no outage to report.
+                    return;
+                }
+                this.log.debug(`${utils_1.MQTT_CHANNEL} connecting again without the topics the broker dropped it over`);
+            }
+        }
+        if (!this.running) {
+            // Stopped while this was connecting: `stop` found no connection to close.
+            connection.close();
+            return;
+        }
         this.connection = connection;
         // Close is only a session event after the connection is the live one.
         // A refused fallback must not look like an outage mid-establish.
@@ -887,79 +943,73 @@ class NaviLinkSession {
         for (const gateway of gateways) {
             const mac = gateway.listed.macAddress;
             const wanted = this.options.devices.some((device) => device.recirculationSchedule && (0, identity_1.parseDeviceId)(device.id)?.mac === mac);
-            if (!wanted || this.scheduleRefused.has(mac)) {
-                continue;
-            }
-            try {
-                const outcome = await this.subscribeOptional(connection, gateway.topics.scheduleSubscriptions, `${this.nameFor(mac)}: recirculation schedule unavailable`);
-                if (outcome === 'granted') {
-                    this.scheduleSubscribed.add(mac);
-                }
-                else if (outcome === 'refused') {
-                    this.scheduleRefused.add(mac);
-                }
-            }
-            catch (error) {
-                this.scheduleRefused.add(mac);
-                throw error;
+            if (wanted && await this.subscribeOptionalGroup(connection, `schedule:${mac}`, gateway.topics.scheduleSubscriptions, `${this.nameFor(mac)}: recirculation schedule unavailable`)) {
+                this.scheduleSubscribed.add(mac);
             }
         }
     }
     /**
-     * {@link subscribeOptional}, once per run for each group.
-     *
-     * When the broker drops the connection over a group, this attempt fails,
-     * and the next one, a moment later with the other signature, leaves the
-     * group out.
-     */
-    async subscribeOptionalGroup(connection, group, topics, consequence) {
-        if (this.refusedOptional.has(group)) {
-            return;
-        }
-        try {
-            if (await this.subscribeOptional(connection, topics, consequence) === 'refused') {
-                this.refusedOptional.add(group);
-            }
-        }
-        catch (error) {
-            this.refusedOptional.add(group);
-            throw error;
-        }
-    }
-    /**
-     * Subscribe to topics the session can do without.
+     * Subscribe to a group of topics the session can do without, and return
+     * whether the broker granted it on this connection.
      *
      * A separate SUBSCRIBE, so a refusal names these topics and nothing else,
-     * and not fatal, unlike the status topics.
+     * and not fatal, unlike the status topics. What the broker did is
+     * remembered per group:
      *
-     * Returns `refused` only for a failure code: the broker's policy, which a
-     * reconnect will not change. A SUBSCRIBE that was not acknowledged in time
-     * on a connection that is still up returns `unanswered`; the topics go
-     * without for this connection and are asked for again on the next. A
-     * refusal that took the connection down is warned about the same way and
-     * then rethrown, because this connection cannot carry on; the caller makes
-     * sure the next one does not ask again.
+     * - A failure code is its policy, which a reconnect will not change: the
+     *   group is warned about once and not asked for again until a restart.
+     * - A SUBSCRIBE not acknowledged in time, on a connection that is still up,
+     *   is not a refusal: the group goes without on this connection and is
+     *   asked for again on the next. Warned about once, not at every hourly
+     *   reconnect.
+     * - A dropped connection may be the broker's answer to these topics, or
+     *   chance. The connection cannot carry on, so this throws
+     *   {@link OptionalSubscriptionDropped}, and the next connection, a moment
+     *   later, leaves the group out. The one after asks again; a second drop
+     *   over the group in a row is taken as a refusal.
      */
-    async subscribeOptional(connection, topics, consequence) {
-        if (topics.length === 0) {
-            return 'unanswered';
+    async subscribeOptionalGroup(connection, group, topics, consequence) {
+        if (topics.length === 0 || this.optionalRefused.has(group)) {
+            return false;
+        }
+        if (this.optionalSkipNext.delete(group)) {
+            this.log.debug(`${consequence} on this connection: the broker dropped the last one over these topics`);
+            return false;
         }
         try {
             await connection.subscribe(topics.map((topic) => ({ topic, qos: 1 })));
-            return 'granted';
         }
         catch (error) {
             if (!connection.isConnected) {
-                this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
-                throw error;
+                if (this.optionalDropped.has(group)) {
+                    this.optionalRefused.add(group);
+                    this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
+                }
+                else {
+                    this.optionalDropped.add(group);
+                    this.optionalSkipNext.add(group);
+                    this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence} until a later connect asks again`);
+                }
+                throw new OptionalSubscriptionDropped(error);
             }
             if (error instanceof utils_1.ProtocolError) {
+                this.optionalRefused.add(group);
                 this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence}`);
-                return 'refused';
+                return false;
             }
-            this.log.warn(`${(0, utils_1.describeError)(error)}; ${consequence} until the next connect`);
-            return 'unanswered';
+            const line = `${(0, utils_1.describeError)(error)}; ${consequence} until the next connect`;
+            if (this.optionalUnansweredWarned.has(group)) {
+                this.log.debug(line);
+            }
+            else {
+                this.optionalUnansweredWarned.add(group);
+                this.log.warn(line);
+            }
+            return false;
         }
+        this.optionalDropped.delete(group);
+        this.optionalUnansweredWarned.delete(group);
+        return true;
     }
     handleConnectionClosed(from, error) {
         if (this.connection !== from) {
@@ -1125,10 +1175,18 @@ class NaviLinkSession {
             }
             return undefined;
         }
-        // A session-prefix topic carries no MAC. With one gateway there is no
-        // ambiguity; with several the frame is dropped rather than attributed to
-        // the wrong appliance, and the gateway prefix carries it anyway.
-        return this.gateways.size === 1 ? [...this.gateways.values()][0] : undefined;
+        // A frame that names no appliance, on a topic that names none either. On
+        // this session's own topic it answers a request this session sent, so
+        // with one gateway it can only be about that one; with several it is
+        // dropped rather than attributed to the wrong appliance, and the gateway
+        // prefix carries it anyway. On another client's topic, reached through
+        // the account-wide subscription, it could be about any gateway in the
+        // home, configured here or not, so it is dropped too.
+        const [only, ...others] = this.gateways.values();
+        if (only === undefined || others.length > 0 || !topic.startsWith(only.topics.sessionAnswers)) {
+            return undefined;
+        }
+        return only;
     }
     /**
      * A weekly-schedule answer.
@@ -1190,23 +1248,22 @@ class NaviLinkSession {
         }
         const channel = (0, utils_1.asRecord)(request?.control)?.channelNumber;
         // A new change supersedes the recheck of an earlier one: its own cycle
-        // asks twice.
+        // asks twice, for the earlier one's channels too.
+        let carried = new Set();
         if (gateway.foreignRecheck !== undefined) {
             clearTimeout(gateway.foreignRecheck.timer);
+            carried = gateway.foreignRecheck.channels;
             gateway.foreignRecheck = undefined;
         }
         const pending = gateway.foreignRefresh;
         if (pending !== undefined) {
             clearTimeout(pending.debounce);
         }
-        let channels = pending?.channels ?? new Set();
-        if (typeof channel === 'number' && Number.isInteger(channel) && channels !== 'all') {
-            channels.add(channel);
-        }
-        else {
-            // A command that does not name a channel could have changed any of them.
-            channels = 'all';
-        }
+        // A command that does not name a channel could have changed any of them.
+        const named = typeof channel === 'number' && Number.isInteger(channel)
+            ? new Set([channel])
+            : 'all';
+        const channels = unionChannels(unionChannels(pending?.channels ?? new Set(), carried), named);
         const ask = () => {
             const due = gateway.foreignRefresh;
             if (due === undefined) {
@@ -1217,12 +1274,18 @@ class NaviLinkSession {
             gateway.foreignRefresh = undefined;
             this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: no answer to another client's command seen; asking for status`);
             this.refreshAfterCommandLogged(gateway, due.channels);
+            // A confirmation already waiting for another channel joins this recheck.
+            const earlier = gateway.foreignRecheck;
+            if (earlier !== undefined) {
+                clearTimeout(earlier.timer);
+            }
+            const rechecked = unionChannels(due.channels, earlier?.channels ?? new Set());
             const recheck = setTimeout(() => {
                 gateway.foreignRecheck = undefined;
-                this.refreshAfterCommandLogged(gateway, due.channels);
+                this.refreshAfterCommandLogged(gateway, rechecked);
             }, settings_1.FOREIGN_COMMAND_RECHECK_MS);
             recheck.unref?.();
-            gateway.foreignRecheck = { timer: recheck, channels: due.channels };
+            gateway.foreignRecheck = { timer: recheck, channels: rechecked };
         };
         const debounce = setTimeout(ask, settings_1.FOREIGN_COMMAND_REFRESH_MS);
         debounce.unref?.();
@@ -1241,32 +1304,51 @@ class NaviLinkSession {
         });
     }
     /**
-     * Drop the pending ask, and its recheck, once the gateway has answered
-     * another client for a channel they cover.
+     * The gateway answered another client about one channel while an ask for
+     * it was pending: take that channel out of the ask, and confirm it once
+     * instead, {@link FOREIGN_COMMAND_RECHECK_MS} later.
      *
      * The plugin sees that answer on the gateway prefix where the gateway
      * answers every client (the NCB-240E), and on the app's own session topic
      * where it answers only the client that asked (the NPE-240A2), through the
-     * account-wide subscription. Either way it already carries the state, so
-     * asking would only repeat it. A change made from another account, or with
-     * the account-wide subscription refused, shows no answer, and the ask goes
-     * ahead. Per change, not remembered: a stray frame costs one refresh, not
-     * the feature.
+     * account-wide subscription. It may carry the new state. It may also be
+     * the answer to the app's poll sent just before the change, still carrying
+     * the old one, and nothing in the frame tells the two apart. So it is not
+     * the last word: one status request confirms it, where the ask would have
+     * sent one now and another five seconds later. Only the channel it is
+     * about: another channel the ask covers is still asked for. A change made
+     * from another account, or with the account-wide subscription refused,
+     * shows no answer, and the ask goes ahead.
      */
-    cancelForeignRefresh(gateway, channelNumber) {
-        const covers = (channels) => channels === 'all' || channels.has(channelNumber);
+    noteAnswerToAnotherClient(gateway, channelNumber) {
         const pending = gateway.foreignRefresh;
-        if (pending !== undefined && covers(pending.channels)) {
+        if (pending === undefined || (pending.channels !== 'all' && !pending.channels.has(channelNumber))) {
+            return;
+        }
+        const rest = pending.channels === 'all' ? new Set(gateway.infoByChannel.keys()) : pending.channels;
+        rest.delete(channelNumber);
+        pending.channels = rest;
+        if (rest.size === 0) {
             clearTimeout(pending.debounce);
             clearTimeout(pending.deadline);
             gateway.foreignRefresh = undefined;
-            this.log.debug(`${this.nameFor(gateway.listed.macAddress)}: the gateway answered another client's command; not asking`);
         }
+        this.log.debug(`${this.nameFor(gateway.listed.macAddress, channelNumber)}: the gateway answered another client's command; `
+            + 'confirming once rather than asking now');
         const recheck = gateway.foreignRecheck;
-        if (recheck !== undefined && covers(recheck.channels)) {
-            clearTimeout(recheck.timer);
-            gateway.foreignRecheck = undefined;
+        if (recheck !== undefined) {
+            if (recheck.channels !== 'all') {
+                recheck.channels.add(channelNumber);
+            }
+            return;
         }
+        const channels = new Set([channelNumber]);
+        const timer = setTimeout(() => {
+            gateway.foreignRecheck = undefined;
+            this.refreshAfterCommandLogged(gateway, channels);
+        }, settings_1.FOREIGN_COMMAND_RECHECK_MS);
+        timer.unref?.();
+        gateway.foreignRecheck = { timer, channels };
     }
     /** Ask for status on the channels another client's commands touched. */
     async refreshAfterCommand(gateway, channels) {
@@ -1339,7 +1421,7 @@ class NaviLinkSession {
             return;
         }
         if (toAnotherClient) {
-            this.cancelForeignRefresh(gateway, status.channelNumber);
+            this.noteAnswerToAnotherClient(gateway, status.channelNumber);
         }
         const info = gateway.infoByChannel.get(status.channelNumber);
         if (info === undefined) {
