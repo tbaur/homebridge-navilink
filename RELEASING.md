@@ -10,7 +10,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 4. **release-please opens a Release PR** titled `chore(main): release X.Y.Z`. Several merged PRs are batched into one.
 5. **Read its diff.** It must change exactly four files. See [Read the Release PR diff](#read-the-release-pr-diff).
 6. **Approve its checks.** They are held and will not run on their own. See [Approve the Release PR checks](#approve-the-release-pr-checks).
-7. **Merge it.** `release.yml` then tags `vX.Y.Z`, publishes the GitHub Release, and runs the `publish` job (install → build → lint → test → `npm publish --dry-run` → `npm publish` with provenance).
+7. **Merge it.** `release.yml` then tags `vX.Y.Z`, publishes the GitHub Release, and runs the `publish` job (install → runtime audit → build → lint → test → `npm publish --dry-run` → `npm publish` with provenance).
 8. **Confirm it landed:** `npm view homebridge-navilink version`. The registry can lag a few minutes behind a successful publish.
 
 ## Before a release
