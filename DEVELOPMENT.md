@@ -43,7 +43,7 @@ A capability ships if HomeKit can express it as a tile, a scene, an automation o
 
 ## Commands
 
-Node 22, 24 or 26, matching `engines`. CI runs 22 / 24 / 26 and a runtime `npm audit`. `@types/node` tracks the top of that range rather than its floor, so the Node 22 job is what catches an API the oldest supported runtime does not have. Dependabot is told not to raise it on its own, because the range and the types are meant to move together.
+Node 22, 24 or 26, matching `engines`. CI runs 22 / 24 / 26 and `npm audit` (runtime dependencies at moderate, the full tree at high). `@types/node` tracks the top of that range rather than its floor, so the Node 22 job is what catches an API the oldest supported runtime does not have. Dependabot is told not to raise it on its own, because the range and the types are meant to move together.
 
 ```bash
 npm install

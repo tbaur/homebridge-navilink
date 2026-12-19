@@ -34,7 +34,7 @@ If those are not acceptable, this plugin is not for you, and that is a reasonabl
 - **Bounded I/O.** Separate connect and total timeouts on every request, a capped HTTP response size, and a capped MQTT packet size, so a hostile or broken response cannot exhaust memory.
 - **A rejected credential stops the session.** Retrying a wrong password is how an account gets locked; the plugin declines to do it.
 - **Minimal dependencies.** One at runtime: Homebridge's own UI helper. The MQTT client is in this repository, for a protocol reason ([PROTOCOL.md](docs/PROTOCOL.md)) that also reduces supply-chain surface.
-- **Dependencies audited.** CI runs `npm audit` on the runtime tree and OSV-Scanner on the full tree.
+- **Dependencies audited.** CI fails on a moderate or worse runtime advisory or a high or worse advisory anywhere in the tree, and the publish job repeats the runtime audit. OSV-Scanner also scans the full tree.
 - **A CI step rejects credential-shaped strings** in the docs, source, tests, fixtures, schema, settings UI, scripts, `dist/` and workflow files, so a token cannot be committed by accident. Tests that need a credential's shape assemble it at runtime (`tests/helpers/secrets.ts`), so no committed file holds one.
 - **Opt-in diagnostics are logs only.** `options.diagnosticsInterval` writes a periodic health line from in-memory counters. It never makes a network call, never appears in HomeKit, and the structured JSON (`options.structuredLogs`) omits credentials, appliance names and the accessory prefix string.
 
