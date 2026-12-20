@@ -10,7 +10,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 4. **release-please opens a Release PR** titled `chore(main): release X.Y.Z`. Several merged PRs are batched into one.
 5. **Read its diff.** It must change exactly four files. See [Read the Release PR diff](#read-the-release-pr-diff).
 6. **Approve its checks.** They are held and will not run on their own. See [Approve the Release PR checks](#approve-the-release-pr-checks).
-7. **Merge it.** `release.yml` then tags `vX.Y.Z`, publishes the GitHub Release, and runs the `publish` job (install → runtime audit → build → lint → test → `npm publish --dry-run` → `npm publish` with provenance).
+7. **Merge it.** `release.yml` then tags `vX.Y.Z`, publishes the GitHub Release, and runs the `build`, `verify` and `publish` jobs described in [Release jobs](#release-jobs).
 8. **Confirm it landed:** `npm view homebridge-navilink version`. The registry can lag a few minutes behind a successful publish.
 
 ## Before a release
@@ -26,6 +26,24 @@ node scripts/pseudonymise.js --in tests/fixtures --check
 `smoke.js` exercises the whole path end to end: sign-in, the AWS credential exchange, the SigV4 URL, the MQTT handshake, identity uniqueness, the subscription and both read commands. An interface nobody publishes can change without warning. This is the only check that would notice. `pseudonymise.js --check` confirms that nothing identifying has crept into the committed fixtures. Use `node scripts/capture-fixture.js --redact` when filing a bug report, not as the pre-release recipe.
 
 Do not edit `CHANGELOG.md` by hand. release-please writes it on the Release PR.
+
+## Release jobs
+
+A release runs in three jobs in `release.yml`, so that no development tool runs where it could change or publish the package:
+
+- **`build`** installs with `--ignore-scripts`, audits the runtime dependencies, builds with `tsc`, checks the build against the committed `dist/`, and packs the tarball. Only npm and the TypeScript compiler run here. The `dist/` check makes the published files exactly the ones in git.
+- **`verify`** runs the code checks and the tests on the same commit. It cannot publish and never touches the tarball.
+- **`publish`** downloads that tarball and publishes it with provenance. It is the only job with `id-token: write`, and publishing a tarball runs none of the package's scripts.
+
+`publish` runs only when `build` and `verify` both pass. The runtime audit in `build` is what stops a release when an advisory was published between the merge and the release.
+
+### If a release job fails
+
+release-please has already tagged `vX.Y.Z` and published the GitHub Release by the time these jobs run, so a failure leaves a release that never reached npm. The likeliest cause is the runtime audit, when an advisory was published after the Release PR merged.
+
+1. Fix the cause on a branch. For an advisory, bump the affected runtime dependency. Dependabot's `fix:` prefix does this on its own.
+2. Merge it. release-please opens the next Release PR, `vX.Y.Z+1`, and that release publishes normally.
+3. Edit the GitHub Release for `vX.Y.Z` to say it was never published to npm. Do not delete or move the tag: release-please reads it.
 
 ## Approve the Release PR checks
 

@@ -20,7 +20,7 @@ flowchart LR
 
 **There is one session, not one per device.** That is not a simplification: signing in twice would mean two AWS credential sets and two clients competing for the same topics. Every accessory shares it.
 
-`dist/` is committed so a git install works. CI fails if it drifts from `src/`. Run `npm run build` and commit `dist/` with every source change. There is no `prepare` script: it would dirty the tree on every `npm install`. `prepublishOnly` still rebuilds.
+`dist/` is committed so a git install works. CI fails if it drifts from `src/`. Run `npm run build` and commit `dist/` with every source change. There is no `prepare` script: it would dirty the tree on every `npm install`. A release rebuilds from a clean `dist/` and fails if the result differs from the committed one.
 
 ## Invariants
 
