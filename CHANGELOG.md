@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/tbaur/homebridge-navilink/compare/v1.3.0...v1.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* keep lint and test tools away from the published package ([e29455a](https://github.com/tbaur/homebridge-navilink/commit/e29455a61332b28c1c377a2f4d61f9db82712488))
+
 ## [1.3.0](https://github.com/tbaur/homebridge-navilink/compare/v1.2.6...v1.3.0) (2026-12-07)
 
 
