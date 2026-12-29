@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.3](https://github.com/tbaur/homebridge-navilink/compare/v1.3.2...v1.3.3) (2026-12-29)
+
+
+### Miscellaneous Chores
+
+* release 1.3.3 ([#100](https://github.com/tbaur/homebridge-navilink/issues/100)) ([508631b](https://github.com/tbaur/homebridge-navilink/commit/508631ba3bf108641084f0c537d8e3601a1fa305))
+
 ## [1.3.2](https://github.com/tbaur/homebridge-navilink/compare/v1.3.1...v1.3.2) (2026-12-29)
 
 
