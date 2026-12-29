@@ -115,10 +115,12 @@ class NaviLinkSession {
     sessionEnded;
     backoffSleep;
     statusTimer;
+    /** Asks again for a description that did not arrive. */
+    describeTimer;
     refreshTimer;
     /** Set when the account was rejected, which stops the loop permanently. */
     fatal;
-    /** True while a poll, not a push or a post-set, is asking for status. */
+    /** True while a poll, not a push, is asking for status. */
     pollInFlight = false;
     /** Aborts in-flight REST so shutdown does not wait out a 30s request deadline. */
     abort = new AbortController();
@@ -198,6 +200,10 @@ class NaviLinkSession {
     warnedOffline = new Set();
     /** Configured gateways already warned about as missing from the account. */
     warnedMissing = new Set();
+    /** Configured appliances (by id) already warned about as not on their gateway. */
+    warnedMissingChannel = new Set();
+    /** Gateways already warned about as not having described themselves. */
+    warnedUndescribed = new Set();
     /** True once a no-matching-gateway failure has been explained at warn. */
     hasWarnedNoGateway = false;
     constructor(options) {
@@ -267,25 +273,6 @@ class NaviLinkSession {
         }
         const maxAgeMs = (0, settings_1.maxObservationAgeMs)(this.options.statusIntervalSec);
         return this.now() - observation.observedAt > maxAgeMs ? undefined : observation;
-    }
-    /**
-     * Adopt the effect of a write before the appliance confirms it.
-     *
-     * The tile should settle on what was asked for rather than flicking back to
-     * the old value for the second it takes a status frame to arrive. The next
-     * real observation overwrites this wholesale, so a write that silently did
-     * nothing corrects itself rather than sticking.
-     */
-    applyOptimisticWrite(deviceId, patch) {
-        const existing = this.observations.get(deviceId);
-        if (existing === undefined) {
-            return;
-        }
-        // Keep the appliance's observedAt. Refreshing it here would keep a
-        // dead gateway looking current for as long as HomeKit writes keep landing.
-        const merged = { ...existing, ...patch, observedAt: existing.observedAt };
-        this.observations.set(deviceId, merged);
-        this.emit(deviceId, merged, 'post-set');
     }
     /** Start the session and keep it running until {@link stop}. */
     start() {
@@ -803,6 +790,7 @@ class NaviLinkSession {
         }
         this.scheduleRefresh(tokens);
         this.scheduleStatusPolling();
+        this.scheduleDescribing();
         for (const gateway of this.gateways.values()) {
             await this.requestChannelInfo(gateway);
         }
@@ -1590,7 +1578,46 @@ class NaviLinkSession {
         }, this.options.statusIntervalSec * 1_000);
         this.statusTimer.unref?.();
     }
-    /** Ask every known channel, labelled as a poll so accessories can tell. */
+    /**
+     * Keep asking an appliance what it is until it has said.
+     *
+     * On its own timer rather than from the answer: a gateway that replies
+     * before it has heard from its appliance sends `temperatureType: 0`, and
+     * asking again as soon as that arrives would be a loop at network speed.
+     */
+    scheduleDescribing() {
+        const everySec = Math.min(this.options.statusIntervalSec, settings_1.DESCRIBE_RETRY_SEC);
+        this.describeTimer = setInterval(() => {
+            for (const [mac, gateway] of this.gateways) {
+                if (this.isDescribed(mac, gateway)) {
+                    this.warnedUndescribed.delete(mac);
+                    continue;
+                }
+                this.warnOncePer(this.warnedUndescribed, mac, `${this.nameFor(mac)}: has not described itself yet; asking again every ${everySec}s`);
+                this.requestChannelInfo(gateway).catch((error) => {
+                    this.log.debug(`channelinfo request failed: ${(0, utils_1.describeError)(error)}`);
+                });
+            }
+        }, everySec * 1_000);
+        this.describeTimer.unref?.();
+    }
+    /**
+     * True when a gateway's description is enough to read its status frames.
+     *
+     * A configured channel that a complete description leaves out is not asked
+     * about again: it is not on that gateway, and the log has said so.
+     */
+    isDescribed(mac, gateway) {
+        if (gateway.infoByChannel.size === 0) {
+            return false;
+        }
+        return this.options.devices.every((device) => {
+            const parsed = (0, identity_1.parseDeviceId)(device.id);
+            const info = parsed?.mac === mac ? gateway.infoByChannel.get(parsed.channel) : undefined;
+            return info === undefined || (0, channel_1.scaleOf)(info) !== undefined;
+        });
+    }
+    /** Ask every known channel, labelled as a poll. */
     async pollAllStatus() {
         this.pollInFlight = true;
         const started = this.now();
@@ -1666,8 +1693,11 @@ class NaviLinkSession {
             if (parsed === undefined || parsed.mac !== gateway.listed.macAddress) {
                 continue;
             }
-            if (!gateway.infoByChannel.has(parsed.channel)) {
-                this.log.warn(`${(0, utils_1.forLog)(device.name)} channel ${parsed.channel}: not on gateway`);
+            if (gateway.infoByChannel.has(parsed.channel)) {
+                this.warnedMissingChannel.delete(device.id);
+            }
+            else {
+                this.warnOncePer(this.warnedMissingChannel, device.id, `${(0, utils_1.forLog)(device.name)} channel ${parsed.channel}: not on gateway`);
             }
         }
     }
@@ -1715,6 +1745,10 @@ class NaviLinkSession {
         if (this.statusTimer !== undefined) {
             clearInterval(this.statusTimer);
             this.statusTimer = undefined;
+        }
+        if (this.describeTimer !== undefined) {
+            clearInterval(this.describeTimer);
+            this.describeTimer = undefined;
         }
         if (this.refreshTimer !== undefined) {
             clearTimeout(this.refreshTimer);

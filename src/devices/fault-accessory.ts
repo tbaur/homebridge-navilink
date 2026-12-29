@@ -19,7 +19,7 @@
 
 import type { Service } from 'homebridge'
 
-import type { ChannelObservation, RefreshReason } from '../types'
+import type { ChannelObservation } from '../types'
 import { forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
@@ -51,10 +51,7 @@ export class FaultAccessory extends BaseAccessory {
       : ContactSensorState.CONTACT_NOT_DETECTED
   }
 
-  protected override updateFromObservation(
-    observation: ChannelObservation,
-    _reason: RefreshReason,
-  ): void {
+  protected override updateFromObservation(observation: ChannelObservation): void {
     const { ContactSensorState } = this.host.hap.Characteristic
     const { errorCode, subErrorCode } = observation.readings
     this.publish(

@@ -41,6 +41,13 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     private readonly restored;
     /** Live accessory handlers, by UUID. */
     private readonly handlers;
+    /**
+     * Handlers for tiles kept only because the configuration could not be read
+     * in full. They answer No Response and refuse every write.
+     */
+    private readonly heldHandlers;
+    /** True when the configuration asks for more than could be understood. */
+    private hasUnusableEntry;
     private readonly devices;
     private options;
     private session;
@@ -92,12 +99,25 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     /** Keep cached accessories registered when configuration is unusable. */
     private keepRestoredRegistered;
     /**
-     * Bind GET handlers on a restored tile so HomeKit shows No Response.
+     * Bind handlers on a restored tile so HomeKit shows No Response.
      *
-     * Without handlers, HAP keeps serving the last persisted value. The
-     * platform is disabled, so every read must fail as a communication error.
+     * Without handlers, HAP keeps serving the last persisted value, and accepts
+     * a write as done. Nothing is running for this tile, so every read and every
+     * write must fail as a communication error.
      */
     private reviveAsUnavailable;
+    /**
+     * Refuse every read and write on a tile whose cache entry does not say what
+     * it is, so no handler class can be chosen for it.
+     */
+    private refuseEverything;
+    /** What a tile that nothing is running for sees: no reading, and no way to send. */
+    private unavailableHost;
+    /**
+     * Keep tiles that nothing in the configuration asks for, because part of the
+     * configuration could not be read and they may belong to that part.
+     */
+    private holdUnmatched;
     /**
      * Bring the registered accessory set in line with configuration.
      *
@@ -170,7 +190,6 @@ export declare class NaviLinkPlatform implements DynamicPlatformPlugin, Accessor
     private noteCloudReachable;
     observationFor(deviceId: string): ChannelObservation | undefined;
     readableObservationFor(deviceId: string): ChannelObservation | undefined;
-    noteOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void;
     /**
      * The commands an accessory may issue, with this plugin's rules applied.
      *

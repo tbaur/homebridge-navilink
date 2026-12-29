@@ -19,9 +19,10 @@
  * that also stops the central heating. In a house that is empty in February,
  * that is a burst pipe.
  *
- * So by default this tile declines an off. It says why, once, and springs
- * back. Someone who genuinely wants HomeKit to be able to shut the appliance
- * down turns on `options.allowPowerOff`, and at that point off means off.
+ * So by default this tile declines an off. HomeKit is told that it is not
+ * allowed, the tile stays at Heat, and the log says why, once. Someone who
+ * genuinely wants HomeKit to be able to shut the appliance down turns on
+ * `options.allowPowerOff`, and at that point off means off.
  *
  * This is a departure from the usual rule that an accessory does what HomeKit
  * asks. It is made deliberately and in one direction only: the plugin will
@@ -32,8 +33,6 @@ import type { AccessoryInit } from './host';
 import { ThermostatAccessory, type SetpointLimits } from './thermostat-accessory';
 /** Hot water temperature, as a HomeKit thermostat. */
 export declare class DomesticHotWaterAccessory extends ThermostatAccessory {
-    /** Said once per session rather than once per press. */
-    private hasExplainedPowerGuard;
     constructor(init: AccessoryInit);
     protected readSetpoint(observation: ChannelObservation): number | undefined;
     /**
@@ -56,7 +55,6 @@ export declare class DomesticHotWaterAccessory extends ThermostatAccessory {
      */
     protected readEnabled(_observation: ChannelObservation): boolean;
     protected sendSetpoint(native: number): Promise<void>;
-    protected sendEnabled(on: boolean): Promise<boolean>;
-    protected optimisticSetpointPatch(native: number): Partial<ChannelObservation>;
-    private explainPowerGuard;
+    protected sendEnabled(on: boolean): Promise<void>;
+    protected enableLabel(_on: boolean): string;
 }

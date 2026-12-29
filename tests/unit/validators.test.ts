@@ -361,6 +361,33 @@ describe('validateConfig', () => {
 
     expect(result.devices.map((entry) => entry.name)).toEqual(['Boiler'])
     expect(result.warnings.join(' ')).toContain('repeats id')
+    // Nothing is missing from the configuration, so nothing needs keeping.
+    expect(result.hasUnusableEntry).toBe(false)
+  })
+
+  it('never puts a whole gateway address in a warning', () => {
+    // SECURITY.md says the log carries its last four characters at most.
+    const id = 'a1b2c3d4e5f6:1'
+    const warnings = [
+      ...validateConfig(config({ devices: [device({ id }), device({ id })] })).warnings,
+      ...validateConfig(config({ devices: [{ ...device({ id }), channel: 2 }] })).warnings,
+    ].join(' ')
+
+    expect(warnings).toContain('repeats id')
+    expect(warnings).toContain('does not match id')
+    expect(warnings.toLowerCase()).not.toContain('a1b2c3d4e5f6')
+  })
+
+  it('says when an entry could not be used, so its tiles are not taken as removed', () => {
+    const unusable = (entry: unknown): boolean => (
+      validateConfig(config({ devices: [device(), entry] as never })).hasUnusableEntry
+    )
+    expect(unusable(null)).toBe(true)
+    expect(unusable({ id: SECOND_DEVICE_ID, name: '' })).toBe(true)
+    expect(unusable({ id: 'nonsense', name: 'Garage' })).toBe(true)
+    expect(unusable({ id: SECOND_DEVICE_ID, name: 'Garage', heating: 'true' })).toBe(true)
+    expect(unusable({ id: SECOND_DEVICE_ID, name: 'Garage', heating: null })).toBe(false)
+    expect(unusable({ id: SECOND_DEVICE_ID, name: 'Garage', heating: false })).toBe(false)
   })
 
   it('exposes hot water unless it is turned off, and nothing else unless it is turned on', () => {

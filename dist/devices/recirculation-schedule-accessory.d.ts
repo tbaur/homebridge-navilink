@@ -33,8 +33,8 @@
  *
  * The protocol cannot set the flag alone, so the session reads the schedule
  * and sends it back unchanged with the new flag (see `api/schedule.ts`). If
- * the schedule cannot be read exactly, nothing is sent and the tile springs
- * back. The log says why.
+ * the schedule cannot be read exactly, nothing is sent, HomeKit is told the
+ * press failed, and the tile keeps its state. The log says why.
  *
  * ## A press holds the tile until the appliance agrees
  *
@@ -45,7 +45,7 @@
  * while the press is still waiting, and starts again when its write goes out:
  * the stale frame comes after the write, not after the tap.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** Scheduled recirculation on or off, as a HomeKit switch. */
@@ -62,7 +62,7 @@ export declare class RecirculationScheduleAccessory extends BaseAccessory {
     constructor(init: AccessoryInit);
     private readOn;
     private writeOn;
-    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     stop(): void;
     /** The hold ran out: keep holding while the press is still waiting to be written. */
     private holdExpired;

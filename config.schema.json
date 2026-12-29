@@ -46,13 +46,13 @@
             "title": "Read-only",
             "type": "boolean",
             "default": false,
-            "description": "Report everything, change nothing. Every accessory still shows state, and a HomeKit write is declined with one explanatory line in the log."
+            "description": "Report everything, change nothing. Every accessory still shows state, and a HomeKit write is refused: the Home app says that it did not work, and the log explains it once."
           },
           "allowPowerOff": {
             "title": "Allow HomeKit to Switch the Appliance Off",
             "type": "boolean",
             "default": false,
-            "description": "Off by default, and worth leaving off. On a combi appliance the power state governs central heating as well as hot water, so \"turn off the water heater\" said to Siri, or a scene that turns everything off, would stop the heating in a house that may be empty and freezing. With this off, a power-off request is declined and explained instead of obeyed."
+            "description": "Off by default, and worth leaving off. On a combi appliance the power state governs central heating as well as hot water, so \"turn off the water heater\" said to Siri, or a scene that turns everything off, would stop the heating in a house that may be empty and freezing. With this off, a power-off request is refused: the Home app says that it did not work, and the log explains why."
           },
           "diagnosticsInterval": {
             "title": "Diagnostics Interval (seconds)",

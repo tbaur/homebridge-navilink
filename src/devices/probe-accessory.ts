@@ -29,7 +29,7 @@
 import type { Service } from 'homebridge'
 
 import { isWaterHeater } from '../api/channel'
-import type { ChannelObservation, ProbeKind, RefreshReason } from '../types'
+import type { ChannelObservation, ProbeKind } from '../types'
 import { forLog, nativeToCelsius } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
@@ -110,10 +110,7 @@ export class ProbeAccessory extends BaseAccessory {
     }
   }
 
-  protected override updateFromObservation(
-    observation: ChannelObservation,
-    _reason: RefreshReason,
-  ): void {
+  protected override updateFromObservation(observation: ChannelObservation): void {
     const { Characteristic } = this.host.hap
     const value = observation[FIELD_BY_KIND[this.kind]]
     const native = typeof value === 'number' ? value : undefined

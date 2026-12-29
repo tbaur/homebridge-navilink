@@ -18,7 +18,7 @@ import { ProbeAccessory } from '../../src/devices/probe-accessory'
 import { RecirculationAccessory } from '../../src/devices/recirculation-accessory'
 import { RecirculationScheduleAccessory } from '../../src/devices/recirculation-schedule-accessory'
 import { SWITCH_SETTLE_MS } from '../../src/settings'
-import { ControlRejectedError } from '../../src/utils'
+import { ControlDeclinedError, ControlRejectedError } from '../../src/utils'
 import {
   characteristics,
   FakeHapStatusError,
@@ -70,26 +70,24 @@ describe('the power switch', () => {
     expect(built.log.calls).toContain('info Boiler Power: POWER ON')
   })
 
-  it('adopts the new state at once, so the tile does not flick back', async () => {
+  it('shows the new state at once, so the tile does not flick back', async () => {
     const { built } = build({ observation: observation({ power: false }) })
-    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-    await settle()
-    expect(built.optimistic).toEqual([{ power: true }])
+    const on = built.service('Switch').getCharacteristic(characteristics.On)
+    await on.write(true)
+    expect(on.read()).toBe(true)
   })
 
-  it('springs back and explains once when the power-off guard refuses', async () => {
+  it('is refused in HomeKit and explains once when the power-off guard refuses', async () => {
     const { built } = build()
-    const guard = new ControlRejectedError(
+    const guard = new ControlDeclinedError(
       'switching the appliance off from HomeKit is disabled',
     )
     const on = built.service('Switch').getCharacteristic(characteristics.On)
 
     built.failNextControl(guard)
-    await on.write(false)
-    await settle()
+    await expect(on.write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     built.failNextControl(guard)
-    await on.write(false)
-    await settle()
+    await expect(on.write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
 
     expect(built.control.power).toEqual([])
     expect(on.value).toBe(true)
@@ -102,23 +100,16 @@ describe('the power switch', () => {
   it('warns rather than explains when the appliance itself failed', async () => {
     const { built } = build()
     built.failNextControl(new Error('the appliance is not connected'))
-    await built.service('Switch').getCharacteristic(characteristics.On).write(false)
-    await settle()
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(false))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.log.calls.some((line) => line.includes('warn Boiler Power: power failed')))
       .toBe(true)
   })
 
-  it('does not send a power command the appliance is already in', async () => {
-    const { built } = build()
-    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-    await settle()
-    expect(built.control.power).toEqual([])
-  })
-
   it('declines a write in read-only with the same sentence as the thermostats', async () => {
     const { built } = build({ readOnly: true, observation: observation({ power: false }) })
-    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-    await settle()
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(true))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.control.power).toEqual([])
     expect(built.log.calls.some((line) => line.includes('readOnly; write ignored'))).toBe(true)
   })
@@ -126,9 +117,9 @@ describe('the power switch', () => {
   it('publishes a changed state and stays quiet about an unchanged one', () => {
     const { built, accessory } = build()
     const on = built.service('Switch').getCharacteristic(characteristics.On)
-    accessory.applyObservation(observation({ power: false }), 'push')
+    accessory.applyObservation(observation({ power: false }))
     const after = on.updates.length
-    accessory.applyObservation(observation({ power: false }), 'push')
+    accessory.applyObservation(observation({ power: false }))
     expect(on.updates).toHaveLength(after)
   })
 
@@ -144,12 +135,11 @@ describe('the power switch', () => {
     /** Switch the appliance on, then deliver a first frame that still says off. */
     async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: PowerAccessory }> {
       const { built, accessory } = build({ observation: observation({ power: false }) })
-      built.loopback(accessory)
       await built.service('Switch').getCharacteristic(characteristics.On).write(true)
       await settle()
       const stale = observation({ power: false })
       built.setObservation(stale)
-      accessory.applyObservation(stale, 'push')
+      accessory.applyObservation(stale)
       return { built, accessory }
     }
 
@@ -164,10 +154,10 @@ describe('the power switch', () => {
     it('ends the hold on the first frame that agrees', async () => {
       const { built, accessory } = await pressThenStaleFrame()
 
-      accessory.applyObservation(observation({ power: true }), 'push')
+      accessory.applyObservation(observation({ power: true }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
 
-      accessory.applyObservation(observation({ power: false }), 'push')
+      accessory.applyObservation(observation({ power: false }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
     })
 
@@ -181,11 +171,11 @@ describe('the power switch', () => {
 
     it('holds nothing when the power-off guard refuses the press', async () => {
       const { built, accessory } = build()
-      built.failNextControl(new ControlRejectedError('switching the appliance off from HomeKit is disabled'))
-      await built.service('Switch').getCharacteristic(characteristics.On).write(false)
-      await settle()
+      built.failNextControl(new ControlDeclinedError('switching the appliance off from HomeKit is disabled'))
+      await expect(built.service('Switch').getCharacteristic(characteristics.On).write(false))
+        .rejects.toBeInstanceOf(FakeHapStatusError)
 
-      accessory.applyObservation(observation({ power: true }), 'push')
+      accessory.applyObservation(observation({ power: true }))
 
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
       expect(jest.getTimerCount()).toBe(0)
@@ -225,8 +215,8 @@ describe('the recirculation switch', () => {
 
   it('follows the appliance when the pump stops itself, which it will', () => {
     const { built, accessory } = build()
-    accessory.applyObservation(observation({ recirculationOn: true }), 'push')
-    accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+    accessory.applyObservation(observation({ recirculationOn: true }))
+    accessory.applyObservation(observation({ recirculationOn: false }))
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
   })
 
@@ -240,8 +230,8 @@ describe('the recirculation switch', () => {
     const { built, accessory } = build({
       observation: observation({ recirculationEquipped: false }),
     })
-    accessory.applyObservation(observation({ recirculationEquipped: false }), 'startup')
-    accessory.applyObservation(observation({ recirculationEquipped: false }), 'push')
+    accessory.applyObservation(observation({ recirculationEquipped: false }))
+    accessory.applyObservation(observation({ recirculationEquipped: false }))
     const warned = built.log.calls.filter((line) => line.includes('no HotButton recirculation'))
     expect(warned).toHaveLength(1)
   })
@@ -257,18 +247,17 @@ describe('the recirculation switch', () => {
     const { built, accessory } = build({
       observation: observation({ recirculationEquipped: false }),
     })
-    accessory.applyObservation(observation({ recirculationEquipped: false }), 'startup')
-    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-    await settle()
+    accessory.applyObservation(observation({ recirculationEquipped: false }))
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(true))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.control.recirculation).toEqual([])
-    expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
   })
 
   it('puts the tile back when the appliance refuses', async () => {
     const { built } = build()
     built.failNextControl(new Error('the appliance is not connected'))
-    await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-    await settle()
+    await expect(built.service('Switch').getCharacteristic(characteristics.On).write(true))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
   })
 
@@ -284,14 +273,13 @@ describe('the recirculation switch', () => {
     /** Press the tile, then deliver the frame the appliance sends straight after. */
     async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: RecirculationAccessory }> {
       const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
-      built.loopback(accessory)
       await built.service('Switch').getCharacteristic(characteristics.On).write(true)
       await settle()
       // What the platform does with the appliance's first frame after the
       // command, which has been seen still saying off.
       const stale = observation({ recirculationOn: false })
       built.setObservation(stale)
-      accessory.applyObservation(stale, 'push')
+      accessory.applyObservation(stale)
       return { built, accessory }
     }
 
@@ -310,7 +298,6 @@ describe('the recirculation switch', () => {
 
     it('holds the tile through a stale frame that lands while the command is still sending', async () => {
       const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
-      built.loopback(accessory)
       let sent = (): void => {}
       const intent = built.host.control('a1b2c3d4e5f6:1')
       built.host.control = () => ({
@@ -322,7 +309,7 @@ describe('the recirculation switch', () => {
 
       const write = on(built).write(true)
       await settle()
-      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+      accessory.applyObservation(observation({ recirculationOn: false }))
       sent()
       await settle()
       await write
@@ -334,11 +321,11 @@ describe('the recirculation switch', () => {
     it('ends the hold on the first frame that agrees, and follows the appliance after it', async () => {
       const { built, accessory } = await pressThenStaleFrame()
 
-      accessory.applyObservation(observation({ recirculationOn: true }), 'push')
+      accessory.applyObservation(observation({ recirculationOn: true }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
 
       // The pump stopping on its own is shown as soon as it happens.
-      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+      accessory.applyObservation(observation({ recirculationOn: false }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
     })
 
@@ -355,10 +342,10 @@ describe('the recirculation switch', () => {
     it('drops the hold when the press fails', async () => {
       const { built, accessory } = build({ observation: observation({ recirculationOn: false }) })
       built.failNextControl(new Error('the appliance is not connected'))
-      await built.service('Switch').getCharacteristic(characteristics.On).write(true)
-      await settle()
+      await expect(built.service('Switch').getCharacteristic(characteristics.On).write(true))
+        .rejects.toBeInstanceOf(FakeHapStatusError)
 
-      accessory.applyObservation(observation({ recirculationOn: false }), 'push')
+      accessory.applyObservation(observation({ recirculationOn: false }))
 
       expect(on(built).read()).toBe(false)
       expect(jest.getTimerCount()).toBe(0)
@@ -407,15 +394,14 @@ describe('the recirculation schedule switch', () => {
     await on(built).write(false)
     await settle()
     expect(built.control.recirculationSchedule).toEqual([false])
-    expect(built.optimistic).toEqual([{ recirculationScheduleOn: false }])
+    expect(on(built).read()).toBe(false)
     expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
   })
 
   it('lets only the newest press settle the tile, when an earlier one finishes after it', async () => {
     // The session queues presses and the last one wins; the accessory must
     // not let an earlier press, finishing late, undo the later one's tile.
-    const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
-    built.loopback(accessory)
+    const { built } = build({ observation: observation({ recirculationScheduleOn: true }) })
     const release = built.holdNextControl()
     const first = on(built).write(false)
     await settle()
@@ -426,7 +412,6 @@ describe('the recirculation schedule switch', () => {
     await settle()
 
     expect(built.control.recirculationSchedule).toEqual([false, true])
-    expect(built.optimistic).toEqual([{ recirculationScheduleOn: true }])
     expect(on(built).read()).toBe(true)
     expect(built.log.calls).not.toContain('info Boiler Recirculation Schedule: RECIRCULATE ALWAYS')
   })
@@ -439,13 +424,12 @@ describe('the recirculation schedule switch', () => {
     await on(built).write(false)
     await settle()
     release(new Error('the appliance is not connected'))
-    await first
-    await settle()
+    await expect(first).rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.log.calls.some((line) => line.includes('schedule change failed'))).toBe(true)
 
     // The newest press still holds: a frame still showing the first press is
     // not taken as the answer to the second.
-    accessory.applyObservation(observation({ recirculationScheduleOn: true }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleOn: true }))
     expect(on(built).read()).toBe(false)
   })
 
@@ -457,11 +441,12 @@ describe('the recirculation schedule switch', () => {
     expect(built.log.calls).toContain('info Boiler Recirculation Schedule: RECIRCULATE ON SCHEDULE')
   })
 
-  it('sends nothing when it is already in the requested state, since every write rewrites the week', async () => {
+  it('asks the session even when it is already in the requested state, which reads before it writes', async () => {
+    // The last frame can be older than a change made in the app. The session
+    // reads the schedule fresh and writes nothing when the flag is as asked.
     const { built } = build()
     await on(built).write(true)
-    await settle()
-    expect(built.control.recirculationSchedule).toEqual([])
+    expect(built.control.recirculationSchedule).toEqual([true])
   })
 
   it('works on a heater the HotButton check reads as having no pump', async () => {
@@ -483,8 +468,8 @@ describe('the recirculation schedule switch', () => {
   it('sends nothing on a heater set to None or HotButton, and says why once', async () => {
     const unsupported = observation({ recirculationScheduleSupported: false })
     const { built, accessory } = build({ observation: unsupported })
-    accessory.applyObservation(unsupported, 'startup')
-    accessory.applyObservation(unsupported, 'push')
+    accessory.applyObservation(unsupported)
+    accessory.applyObservation(unsupported)
     await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.control.recirculationSchedule).toEqual([])
     const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
@@ -493,10 +478,10 @@ describe('the recirculation schedule switch', () => {
 
   it('comes back when the heater is set to a pump mode again, and warns afresh if it leaves', () => {
     const { built, accessory } = build()
-    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
-    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }))
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }))
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
-    accessory.applyObservation(observation({ recirculationScheduleSupported: false }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleSupported: false }))
     const warned = built.log.calls.filter((line) => line.includes('needs an NPE2 heater with recirculation set to Always'))
     expect(warned).toHaveLength(2)
   })
@@ -512,22 +497,19 @@ describe('the recirculation schedule switch', () => {
     expect(built.control.recirculationSchedule).toEqual([])
   })
 
-  it('declines in read-only and springs back', async () => {
+  it('is refused in read-only and keeps its state', async () => {
     const { built } = build({ readOnly: true })
-    await on(built).write(false)
-    await settle()
+    await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.control.recirculationSchedule).toEqual([])
-    expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
+    expect(on(built).read()).toBe(true)
     expect(built.log.calls.some((line) => line.includes('readOnly; write ignored'))).toBe(true)
   })
 
-  it('springs back and says why when the schedule could not be read exactly', async () => {
+  it('is refused and says why when the schedule could not be read exactly', async () => {
     const { built } = build()
     built.failNextControl(new ControlRejectedError('weekly schedule did not arrive; nothing sent'))
-    await on(built).write(false)
-    await settle()
+    await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
-    expect(built.optimistic).toEqual([])
     expect(built.log.calls).toContain(
       'warn Boiler Recirculation Schedule: schedule change failed: weekly schedule did not arrive; nothing sent',
     )
@@ -538,8 +520,7 @@ describe('the recirculation schedule switch', () => {
     // every other write failure, so it cannot forge a second line.
     const { built } = build()
     built.failNextControl(new ControlRejectedError('weekly schedule not trusted (bad\nwarn forged line); nothing sent'))
-    await on(built).write(false)
-    await settle()
+    await expect(on(built).write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
     const failure = built.log.calls.find((line) => line.includes('schedule change failed'))
     expect(failure).toBeDefined()
     expect(failure).not.toContain('\n')
@@ -547,7 +528,7 @@ describe('the recirculation schedule switch', () => {
 
   it('follows a change made in the NaviLink app', () => {
     const { built, accessory } = build()
-    accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+    accessory.applyObservation(observation({ recirculationScheduleOn: false }))
     expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
   })
 
@@ -564,14 +545,13 @@ describe('the recirculation schedule switch', () => {
       // A press queued behind another, then describing and reading, can be
       // written well after the tap. The stale frame comes after the write.
       const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
-      built.loopback(accessory)
       const release = built.holdNextControl()
       const pressing = on(built).write(false)
       await settle()
       const stale = observation({ recirculationScheduleOn: true })
       built.setObservation(stale)
       jest.advanceTimersByTime(SWITCH_SETTLE_MS + 2_000)
-      accessory.applyObservation(stale, 'push')
+      accessory.applyObservation(stale)
       expect(on(built).read()).toBe(false)
       expect(on(built).updates).not.toContain(true)
 
@@ -581,7 +561,7 @@ describe('the recirculation schedule switch', () => {
       jest.advanceTimersByTime(SWITCH_SETTLE_MS - 1_000)
       // The appliance's stale frame after the write.
       built.setObservation(stale)
-      accessory.applyObservation(stale, 'push')
+      accessory.applyObservation(stale)
       expect(on(built).read()).toBe(false)
       expect(on(built).updates).not.toContain(true)
 
@@ -593,12 +573,11 @@ describe('the recirculation schedule switch', () => {
     /** Press the tile off, then deliver the frame the appliance sends straight after. */
     async function pressThenStaleFrame(): Promise<{ built: Harness; accessory: RecirculationScheduleAccessory }> {
       const { built, accessory } = build({ observation: observation({ recirculationScheduleOn: true }) })
-      built.loopback(accessory)
       await on(built).write(false)
       await settle()
       const stale = observation({ recirculationScheduleOn: true })
       built.setObservation(stale)
-      accessory.applyObservation(stale, 'push')
+      accessory.applyObservation(stale)
       return { built, accessory }
     }
 
@@ -610,9 +589,9 @@ describe('the recirculation schedule switch', () => {
 
     it('ends the hold on the first frame that agrees', async () => {
       const { built, accessory } = await pressThenStaleFrame()
-      accessory.applyObservation(observation({ recirculationScheduleOn: false }), 'push')
+      accessory.applyObservation(observation({ recirculationScheduleOn: false }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(false)
-      accessory.applyObservation(observation({ recirculationScheduleOn: true }), 'push')
+      accessory.applyObservation(observation({ recirculationScheduleOn: true }))
       expect(built.service('Switch').lastValue(characteristics.On)).toBe(true)
     })
 
@@ -658,43 +637,37 @@ describe('the fault sensor', () => {
   it('logs the code and its sub-code, so the log says what to look up', () => {
     const { built, accessory } = build()
     accessory.applyObservation(
-      observation({ readings: { errorCode: 12, subErrorCode: 3 } }),
-      'push',
-    )
+      observation({ readings: { errorCode: 12, subErrorCode: 3 } }))
     expect(built.log.calls.some((line) => line.includes('error 12.3'))).toBe(true)
   })
 
   it('omits a sub-code of zero rather than printing a bare full stop', () => {
     const { built, accessory } = build()
     accessory.applyObservation(
-      observation({ readings: { errorCode: 12, subErrorCode: 0 } }),
-      'push',
-    )
+      observation({ readings: { errorCode: 12, subErrorCode: 0 } }))
     expect(built.log.calls.some((line) => line.includes('error 12'))).toBe(true)
   })
 
   it('reports a standing fault once rather than on every frame', () => {
     const { built, accessory } = build()
     const faulted = observation({ readings: { errorCode: 12, subErrorCode: 0 } })
-    accessory.applyObservation(faulted, 'startup')
-    accessory.applyObservation(faulted, 'poll')
-    accessory.applyObservation(faulted, 'poll')
+    accessory.applyObservation(faulted)
+    accessory.applyObservation(faulted)
+    accessory.applyObservation(faulted)
     expect(built.log.calls.filter((line) => line.includes(': error '))).toHaveLength(1)
   })
 
   it('says when the fault clears, so the log is not left showing a dead boiler', () => {
     const { built, accessory } = build()
     accessory.applyObservation(
-      observation({ readings: { errorCode: 12, subErrorCode: 0 } }),
-      'push',
-    )
-    accessory.applyObservation(observation(), 'push')
+      observation({ readings: { errorCode: 12, subErrorCode: 0 } }))
+    accessory.applyObservation(observation())
     expect(built.log.calls).toContain('info Boiler Fault: fault cleared')
   })
 
   it('does not say the fault has cleared on the first healthy frame', () => {
     const { built, accessory } = build()
-    accessory.applyObservation(observation({ readings: { errorCode: 0, subErrorCode: 0 } }), 'startup')
+    accessory.applyObservation(observation({ readings: { errorCode: 0, subErrorCode: 0 } }))
     expect(built.log.calls.some((line) => line.includes('fault cleared'))).toBe(false)
   })
 })
@@ -729,14 +702,14 @@ describe('a temperature probe', () => {
 
   it('marks itself inactive when there is nothing behind it', () => {
     const { built, accessory } = build('outdoor')
-    accessory.applyObservation(observation(), 'startup')
+    accessory.applyObservation(observation())
     expect(built.service('TemperatureSensor').lastValue(characteristics.StatusActive)).toBe(false)
   })
 
   it('names the missing probe once, so the reason is in the log exactly once', () => {
     const { built, accessory } = build('outdoor')
-    accessory.applyObservation(observation(), 'startup')
-    accessory.applyObservation(observation(), 'poll')
+    accessory.applyObservation(observation())
+    accessory.applyObservation(observation())
     const warned = built.log.calls.filter((line) => line.includes('no outdoor sensor'))
     expect(warned).toHaveLength(1)
   })
@@ -744,7 +717,7 @@ describe('a temperature probe', () => {
   it('says a water heater has no heating loop rather than calling the probe missing', () => {
     const heater = observation({ family: 'NPN', heatSupply: undefined })
     const { built, accessory } = build('heatSupply', { observation: heater })
-    accessory.applyObservation(heater, 'startup')
+    accessory.applyObservation(heater)
     expect(built.log.calls.some((line) => line.includes('no heating loop on a water heater')))
       .toBe(true)
     expect(built.log.calls.some((line) => line.includes('no flow temp'))).toBe(false)
@@ -753,14 +726,14 @@ describe('a temperature probe', () => {
   it('still calls a missing flow probe missing on a combi', () => {
     const combi = observation({ heatSupply: undefined })
     const { built, accessory } = build('heatSupply', { observation: combi })
-    accessory.applyObservation(combi, 'startup')
+    accessory.applyObservation(combi)
     expect(built.log.calls.some((line) => line.includes('no flow temp'))).toBe(true)
   })
 
   it('comes back to life if the probe starts reporting', () => {
     const { built, accessory } = build('outdoor')
-    accessory.applyObservation(observation(), 'startup')
-    accessory.applyObservation(observation({ outdoor: 41 }), 'push')
+    accessory.applyObservation(observation())
+    accessory.applyObservation(observation({ outdoor: 41 }))
     const service = built.service('TemperatureSensor')
     expect(service.lastValue(characteristics.StatusActive)).toBe(true)
     expect(service.lastValue(characteristics.CurrentTemperature)).toBe(5)
@@ -832,7 +805,7 @@ describe('an outage or absent hardware', () => {
       observation: observation({ outdoor: undefined }),
     })
     const accessory = new ProbeAccessory({ ...initFrom(built), kind: 'outdoor' })
-    accessory.applyObservation(observation({ outdoor: undefined }), 'push')
+    accessory.applyObservation(observation({ outdoor: undefined }))
     const sensor = built.service('TemperatureSensor')
 
     expect(anyErrorPushed(built)).toBe(false)
@@ -848,7 +821,7 @@ describe('an outage or absent hardware', () => {
       observation: observation({ recirculationEquipped: false }),
     })
     const accessory = new RecirculationAccessory(initFrom(built))
-    accessory.applyObservation(observation({ recirculationEquipped: false }), 'push')
+    accessory.applyObservation(observation({ recirculationEquipped: false }))
 
     expect(anyErrorPushed(built)).toBe(false)
     expect(() => built.service('Switch').getCharacteristic(characteristics.On).read())
@@ -872,8 +845,7 @@ describe('a write that fails after the accessory has stopped', () => {
     await settle()
     accessory.stop()
     fail()
-    await settle()
-    await write
+    await expect(write).rejects.toBeInstanceOf(FakeHapStatusError)
 
     expect(built.log.calls.some((line) => line.startsWith('warn '))).toBe(false)
     expect(built.log.calls).toContain('debug Boiler Recirculation: recirculation failed: session stopped')

@@ -39,8 +39,8 @@
 
 import type { CharacteristicValue, Service } from 'homebridge'
 
-import type { ChannelObservation, RefreshReason } from '../types'
-import { describeError, forLog } from '../utils'
+import type { ChannelObservation } from '../types'
+import { forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
 import { PressHold } from './press-hold'
@@ -85,35 +85,36 @@ export class RecirculationAccessory extends BaseAccessory {
       this.host.log.debug(`${forLog(this.displayName)}: recirculation unknown`)
       throw this.communicationFailure()
     }
-    if (this.declineIfReadOnly()) {
-      this.restore()
-      return
-    }
     if (equipped === false) {
+      // The tile reads No Response, so a press answers the same way.
       this.host.log.info(`${forLog(this.displayName)}: no HotButton recirculation`)
-      this.service.updateCharacteristic(this.host.hap.Characteristic.On, false)
+      throw this.communicationFailure()
+    }
+    const observation = this.requireLiveState('recirculation change')
+    const isAlready = (this.hold.value ?? observation.recirculationOn) === wantOn
+    if (this.isSettledByReadOnly(isAlready)) {
       return
     }
     // Held from before the command leaves, because the stale frame can
     // arrive while the send is still in flight.
-    this.hold.start(wantOn)
-    await this.completeWithinBudget('recirculation', async () => {
-      try {
+    const press = this.hold.start(wantOn)
+    await this.answerWithinBudget('recirculation', this.settle({
+      label: 'recirculation',
+      isAlready,
+      send: async () => {
         await this.host.control(this.deviceId).setRecirculation(wantOn)
-        this.host.noteOptimisticWrite(this.deviceId, { recirculationOn: wantOn })
         this.logAction(wantOn ? 'RECIRCULATE' : 'RECIRCULATE OFF')
-      } catch (error) {
-        this.hold.end()
-        this.warnWriteFailure(`recirculation failed: ${describeError(error)}`)
-        this.restore()
-      }
-    })
+      },
+      undo: () => {
+        if (this.hold.isLatest(press)) {
+          this.hold.end()
+          this.restore()
+        }
+      },
+    }))
   }
 
-  protected override updateFromObservation(
-    observation: ChannelObservation,
-    reason: RefreshReason,
-  ): void {
+  protected override updateFromObservation(observation: ChannelObservation): void {
     this.isEquipped = observation.recirculationEquipped
     if (!observation.recirculationEquipped) {
       // `readOn` refuses without HotButton recirculation, so the tile is No Response.
@@ -121,7 +122,7 @@ export class RecirculationAccessory extends BaseAccessory {
       this.warnNotEquipped()
       return
     }
-    if (!this.hold.accepts(observation.recirculationOn, reason)) {
+    if (!this.hold.accepts(observation.recirculationOn)) {
       return
     }
     this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationOn)

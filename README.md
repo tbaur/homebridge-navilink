@@ -88,6 +88,7 @@ Any Navien appliance that the NaviLink app controls. Confirmed on an NCB-240E (f
 5. **`rate limited`.** The cloud rate-limits control. The plugin pauses and retries on the next press
 6. **`Circuit breaker CLOSED -> OPEN`.** Sign-in is paused; tiles stay No Response until the cloud recovers
 7. **`Boiler: not reporting`.** The cloud is up but that appliance stopped answering. Check the gateway in the NaviLink app; the tiles come back on their own with `reporting again`
+8. **`Boiler: has not described itself yet`.** Common after a power cut, when Homebridge is back before the appliance. The plugin keeps asking; nothing to do unless it lasts
 
 The [full troubleshooting list](docs/README-DETAILED.md#troubleshooting) covers more, including what Off on the hot water tile does once you allow power-off.
 

@@ -49,14 +49,14 @@ class SpaceHeatingAccessory extends thermostat_accessory_1.ThermostatAccessory {
      * accessory is registered, so it can be configured on hardware that cannot
      * do it.
      */
-    updateFromObservation(observation, reason) {
+    updateFromObservation(observation) {
         if (!observation.heatingSupported) {
             // The read handlers refuse while there is no loop, so the tile is No
             // Response; publishing a placeholder setpoint here would undo that.
             this.warnNoLoop();
             return;
         }
-        super.updateFromObservation(observation, reason);
+        super.updateFromObservation(observation);
     }
     warnNoLoop() {
         if (this.hasWarnedNoLoop) {
@@ -89,18 +89,11 @@ class SpaceHeatingAccessory extends thermostat_accessory_1.ThermostatAccessory {
         await this.host.control(this.deviceId).setHeatingSetpoint(native);
     }
     async sendEnabled(on) {
-        if (!this.hasHeatingLoop()) {
-            this.warnNoLoop();
-            return false;
-        }
-        try {
-            await this.host.control(this.deviceId).setHeating(on);
-            return true;
-        }
-        catch (error) {
-            this.warnWriteFailure(`heating ${on ? 'on' : 'off'} failed: ${(0, utils_1.describeError)(error)}`);
-            return false;
-        }
+        this.requireHeatingLoop();
+        await this.host.control(this.deviceId).setHeating(on);
+    }
+    enableLabel(on) {
+        return `heating ${on ? 'on' : 'off'}`;
     }
     /**
      * True when this appliance has a loop worth commanding.
@@ -118,9 +111,6 @@ class SpaceHeatingAccessory extends thermostat_accessory_1.ThermostatAccessory {
             this.warnNoLoop();
             throw new utils_1.ControlRejectedError('no heating loop');
         }
-    }
-    optimisticSetpointPatch(native) {
-        return { heatSetpoint: native };
     }
 }
 exports.SpaceHeatingAccessory = SpaceHeatingAccessory;

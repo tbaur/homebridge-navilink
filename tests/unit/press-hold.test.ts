@@ -25,23 +25,28 @@ describe('PressHold', () => {
     const hold = new PressHold(jest.fn())
 
     expect(hold.value).toBeUndefined()
-    expect(hold.accepts(false, 'push')).toBe(true)
+    expect(hold.accepts(false)).toBe(true)
   })
 
   it('refuses a frame that disagrees with the press, and keeps holding', () => {
     const hold = new PressHold(jest.fn())
     hold.start(true)
 
-    expect(hold.accepts(false, 'push')).toBe(false)
+    expect(hold.accepts(false)).toBe(false)
     expect(hold.value).toBe(true)
   })
 
-  it('does not take its own optimistic frame as the appliance agreeing', () => {
+  it('tells an older press that a newer one replaced it', () => {
     const hold = new PressHold(jest.fn())
-    hold.start(true)
+    const first = hold.start(false)
+    expect(hold.isLatest(first)).toBe(true)
+    const second = hold.start(true)
 
-    expect(hold.accepts(true, 'post-set')).toBe(false)
-    expect(hold.value).toBe(true)
+    expect(hold.isLatest(first)).toBe(false)
+    expect(hold.isLatest(second)).toBe(true)
+    // Still the newest press after its hold has ended.
+    hold.end()
+    expect(hold.isLatest(second)).toBe(true)
   })
 
   it('ends on the first frame from the appliance that agrees', () => {
@@ -49,7 +54,7 @@ describe('PressHold', () => {
     const hold = new PressHold(onExpire)
     hold.start(true)
 
-    expect(hold.accepts(true, 'poll')).toBe(true)
+    expect(hold.accepts(true)).toBe(true)
     expect(hold.value).toBeUndefined()
     jest.advanceTimersByTime(SWITCH_SETTLE_MS)
     expect(onExpire).not.toHaveBeenCalled()

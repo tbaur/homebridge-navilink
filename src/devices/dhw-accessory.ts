@@ -19,9 +19,10 @@
  * that also stops the central heating. In a house that is empty in February,
  * that is a burst pipe.
  *
- * So by default this tile declines an off. It says why, once, and springs
- * back. Someone who genuinely wants HomeKit to be able to shut the appliance
- * down turns on `options.allowPowerOff`, and at that point off means off.
+ * So by default this tile declines an off. HomeKit is told that it is not
+ * allowed, the tile stays at Heat, and the log says why, once. Someone who
+ * genuinely wants HomeKit to be able to shut the appliance down turns on
+ * `options.allowPowerOff`, and at that point off means off.
  *
  * This is a departure from the usual rule that an accessory does what HomeKit
  * asks. It is made deliberately and in one direction only: the plugin will
@@ -29,15 +30,11 @@
  */
 
 import type { ChannelObservation } from '../types'
-import { ControlRejectedError, describeError, forLog } from '../utils'
 import type { AccessoryInit } from './host'
 import { ThermostatAccessory, type SetpointLimits } from './thermostat-accessory'
 
 /** Hot water temperature, as a HomeKit thermostat. */
 export class DomesticHotWaterAccessory extends ThermostatAccessory {
-  /** Said once per session rather than once per press. */
-  private hasExplainedPowerGuard = false
-
   constructor(init: AccessoryInit) {
     super(init)
   }
@@ -79,30 +76,11 @@ export class DomesticHotWaterAccessory extends ThermostatAccessory {
     await this.host.control(this.deviceId).setDomesticHotWaterSetpoint(native)
   }
 
-  protected override async sendEnabled(on: boolean): Promise<boolean> {
-    try {
-      await this.host.control(this.deviceId).setPower(on)
-      return true
-    } catch (error) {
-      if (error instanceof ControlRejectedError) {
-        this.explainPowerGuard(error)
-        return false
-      }
-      this.warnWriteFailure(`power failed: ${describeError(error)}`)
-      return false
-    }
+  protected override async sendEnabled(on: boolean): Promise<void> {
+    await this.host.control(this.deviceId).setPower(on)
   }
 
-  protected override optimisticSetpointPatch(native: number): Partial<ChannelObservation> {
-    return { dhwSetpoint: native }
-  }
-
-  private explainPowerGuard(error: ControlRejectedError): void {
-    if (this.hasExplainedPowerGuard || this.isStopped) {
-      this.host.log.debug(`${forLog(this.displayName)}: ${error.message}`)
-      return
-    }
-    this.hasExplainedPowerGuard = true
-    this.host.log.info(`${forLog(this.displayName)}: ${error.message}`)
+  protected override enableLabel(_on: boolean): string {
+    return 'power'
   }
 }

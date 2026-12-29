@@ -16,7 +16,7 @@
  * number. It is logged, with its sub-code, so the log says what to look
  * up in the manual, not only that something is wrong.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** Appliance fault state, as a HomeKit contact sensor. */
@@ -26,6 +26,6 @@ export declare class FaultAccessory extends BaseAccessory {
     private lastLoggedCode;
     constructor(init: AccessoryInit);
     private readState;
-    protected updateFromObservation(observation: ChannelObservation, _reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     private logCodeChange;
 }

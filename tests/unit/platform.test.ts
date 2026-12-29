@@ -446,6 +446,93 @@ describe('unusable configuration', () => {
   })
 })
 
+describe('one entry in the configuration that cannot be used', () => {
+  const OTHER_ID = '02000000000a:1'
+
+  /** A tile restored from Homebridge's cache, as an earlier start left it. */
+  function cached(name: string, deviceId: string, kind: string): FakeAccessory {
+    return new FakeAccessory(name, `uuid:homebridge-navilink:${deviceId}:${kind}`, {
+      kind,
+      deviceId,
+      model: 'Navien NCB',
+      serialNumber: 'already-issued',
+      adoptedLegacyUuid: false,
+      lastObservation: observation({ observedAt: Date.now() - 1_000 }),
+    })
+  }
+
+  const good = { id: DEVICE_ID, name: 'Boiler', dhw: true }
+
+  it.each<[string, unknown]>([
+    ['has no name', { id: OTHER_ID, name: '', dhw: true, power: true }],
+    ['has an id that is not one', { id: OTHER_ID.slice(0, 8), name: 'Garage', dhw: true, power: true }],
+    ['is null', null],
+  ])('keeps the tiles of an entry that %s, at No Response', async (_what, entry) => {
+    const hotWater = cached('Garage Hot Water', OTHER_ID, 'dhw')
+    const powerTile = cached('Garage Power', OTHER_ID, 'power')
+    const built = build({
+      config: config({ devices: [good, entry] }),
+      restored: [hotWater, powerTile] as unknown as PlatformAccessory[],
+    })
+
+    expect(built.api.unregistered).toEqual([])
+    const on = powerTile.getService('Switch')?.getCharacteristic(characteristics.On)
+    expect(() => on?.read()).toThrow(FakeHapStatusError)
+    await expect(on?.write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.log.calls.some((line) => line.startsWith('warn ')
+      && line.includes('Garage Hot Water') && line.includes('Garage Power'))).toBe(true)
+    // The entry that is fine still works.
+    expect(built.session().options.devices).toHaveLength(1)
+  })
+
+  it('keeps a tile whose setting is not true or false, and says which setting', () => {
+    const heatingTile = cached('Boiler Heating', DEVICE_ID, 'heating')
+    const built = build({
+      config: config({ devices: [{ ...good, heating: 'true' }] }),
+      restored: [heatingTile] as unknown as PlatformAccessory[],
+    })
+
+    expect(built.api.unregistered).toEqual([])
+    expect(built.log.calls.some((line) => line.startsWith('warn ') && line.includes('heating'))).toBe(true)
+  })
+
+  it('refuses reads and writes on a kept tile whose cache entry is damaged', async () => {
+    const tile = cached('Garage Power', OTHER_ID, 'power')
+    tile.context = {}
+    tile.addService(new (fakeHap().Service.Switch)('Garage Power'))
+    build({
+      config: config({ devices: [good, null] }),
+      restored: [tile] as unknown as PlatformAccessory[],
+    })
+
+    const on = tile.getService('Switch')?.getCharacteristic(characteristics.On)
+    expect(() => on?.read()).toThrow(FakeHapStatusError)
+    await expect(on?.write(true)).rejects.toBeInstanceOf(FakeHapStatusError)
+  })
+
+  it('still removes a tile that a sound configuration no longer asks for', () => {
+    const powerTile = cached('Boiler Power', DEVICE_ID, 'power')
+    const built = build({
+      config: config({ devices: [good] }),
+      restored: [powerTile] as unknown as PlatformAccessory[],
+    })
+    expect(built.api.unregistered).toEqual([powerTile])
+  })
+
+  it('stops the tiles it kept when Homebridge stops', async () => {
+    const powerTile = cached('Garage Power', OTHER_ID, 'power')
+    const built = build({
+      config: config({ devices: [good, null] }),
+      restored: [powerTile] as unknown as PlatformAccessory[],
+    })
+    await built.api.shutdown()
+    built.log.calls.length = 0
+    await expect(powerTile.getService('Switch')?.getCharacteristic(characteristics.On).write(true))
+      .rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(built.log.calls.some((line) => line.startsWith('warn '))).toBe(false)
+  })
+})
+
 describe('schema-complete config', () => {
   it('starts a session rather than throwing when every schema field is present', () => {
     const built = build({
@@ -690,7 +777,7 @@ describe('readings across a restart', () => {
       ?.lastValue(characteristics.CurrentTemperature)).toBe(45)
   })
 
-  it('puts a switch back to the saved state when a write is refused after a restart', async () => {
+  it('keeps a switch at the saved state when a write is refused after a restart', async () => {
     const uuid = `uuid:homebridge-navilink:${DEVICE_ID}:power`
     const accessory = new FakeAccessory('Boiler Power', uuid, JSON.parse(JSON.stringify({
       lastObservation: observation({ power: true, observedAt: Date.now() - 1_000 }),
@@ -704,10 +791,10 @@ describe('readings across a restart', () => {
     })
     const on = accessory.getService('Switch')?.getCharacteristic(characteristics.On)
 
-    await on?.write(false)
-
-    // Left alone, the tile would show off while the appliance is still on.
-    expect(accessory.getService('Switch')?.lastValue(characteristics.On)).toBe(true)
+    // HomeKit stores the off it asked for unless the write throws, and would
+    // then show off while the appliance is still on.
+    await expect(on?.write(false)).rejects.toBeInstanceOf(FakeHapStatusError)
+    expect(on?.read()).toBe(true)
   })
 
   it('refuses a write while only the saved reading is known', async () => {
@@ -1023,6 +1110,31 @@ describePlatformRows('PagerDuty signal rows', () => {
       severity: 'critical',
       summary: 'Navien Boiler is reporting a fault',
     }])
+  })
+
+  it('does not clear a fault while part of the configuration cannot be read', () => {
+    const seeder = new PagerDutySignals({
+      plugin: PLUGIN_NAME,
+      storagePath,
+      log: { warn: () => undefined },
+    })
+    seeder.write('fault.heater', {
+      active: true,
+      severity: 'critical',
+      summary: 'Navien Heater is reporting a fault',
+    })
+    seeder.close()
+
+    // The heater's entry is there, but its id has a typing mistake.
+    build({
+      storagePath,
+      config: config({
+        options: { pagerdutySignals: true },
+        devices: [{ id: DEVICE_ID, name: 'Boiler' }, { id: 'a1b2', name: 'Heater' }],
+      }),
+    })
+
+    expect(readRows()).toEqual([expect.objectContaining({ signal: 'fault.heater', active: 1 })])
   })
 
   it('clears a fault for an appliance that left the configuration and leaves it on shutdown', async () => {

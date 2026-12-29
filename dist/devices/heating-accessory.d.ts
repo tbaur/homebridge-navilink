@@ -27,7 +27,7 @@
  * it off stops the radiators and leaves the hot water alone, so there is no
  * reason to hesitate over it.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { ThermostatAccessory, type SetpointLimits } from './thermostat-accessory';
 /** Space-heating flow temperature, as a HomeKit thermostat. */
 export declare class SpaceHeatingAccessory extends ThermostatAccessory {
@@ -40,7 +40,7 @@ export declare class SpaceHeatingAccessory extends ThermostatAccessory {
      * accessory is registered, so it can be configured on hardware that cannot
      * do it.
      */
-    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     private warnNoLoop;
     /** The flow probe: the water going out to the loop. */
     protected readTemperature(observation: ChannelObservation): number | undefined;
@@ -48,7 +48,8 @@ export declare class SpaceHeatingAccessory extends ThermostatAccessory {
     protected readEnabled(observation: ChannelObservation): boolean;
     protected isCommandable(observation: ChannelObservation): boolean;
     protected sendSetpoint(native: number): Promise<void>;
-    protected sendEnabled(on: boolean): Promise<boolean>;
+    protected sendEnabled(on: boolean): Promise<void>;
+    protected enableLabel(on: boolean): string;
     /**
      * True when this appliance has a loop worth commanding.
      *
@@ -59,5 +60,4 @@ export declare class SpaceHeatingAccessory extends ThermostatAccessory {
      */
     private hasHeatingLoop;
     private requireHeatingLoop;
-    protected optimisticSetpointPatch(native: number): Partial<ChannelObservation>;
 }

@@ -39,9 +39,10 @@
  * Dragging the dial in the Home app emits a write per step. Each one would be
  * a separate control command at a vendor's cloud, and the appliance would
  * chase every intermediate value on the way to the one the user meant. Writes
- * are therefore coalesced over a short window so the last one wins.
+ * are therefore coalesced over a short window so the last one wins. Every step
+ * in the window is answered with how that last one went.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** The installer-set bounds on a setpoint, in the appliance's native scale. */
@@ -56,6 +57,13 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     private pendingSetpointCelsius;
     private coalesceTimer;
     /**
+     * The write that every step of the current drag is part of.
+     *
+     * `send` ends the coalescing window; `settled` is how the command went, with
+     * the failure already logged and the dial already put back.
+     */
+    private setpointWindow;
+    /**
      * Sends started and not yet settled, so a stale frame cannot undo them.
      *
      * A count rather than a flag: a second drag can finish while the first send
@@ -66,11 +74,15 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     /**
      * What HomeKit was last told the target is.
      *
-     * Held so a read during the coalescing window answers with what the user
-     * just chose rather than with the value the appliance still has. Without it
-     * the dial visibly springs back mid-drag.
+     * Held so a read during the coalescing window, and until the appliance
+     * confirms the command, answers with what the user just chose rather than
+     * with the value the appliance still has. Without it the dial visibly
+     * springs back mid-drag. Never written into the observation, so a command
+     * that nothing confirms still shows what the appliance last said.
      */
     private optimisticTargetCelsius;
+    /** A setpoint sent and not confirmed yet, in the appliance's native scale. */
+    private readonly setpointHold;
     /** The bounds last published, so props are not rewritten on every frame. */
     private publishedLimits;
     /**
@@ -103,16 +115,10 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     protected isCommandable(_observation: ChannelObservation): boolean;
     /** Ask the appliance for a new setpoint, in its native scale. */
     protected abstract sendSetpoint(native: number): Promise<void>;
-    /**
-     * Ask the appliance to enable or disable this demand.
-     *
-     * Returns false when the request was declined rather than sent, so the
-     * caller can put the characteristic back where it was instead of leaving
-     * HomeKit showing a state the appliance is not in.
-     */
-    protected abstract sendEnabled(on: boolean): Promise<boolean>;
-    /** A patch describing a setpoint write, so the tile can adopt it at once. */
-    protected abstract optimisticSetpointPatch(native: number): Partial<ChannelObservation>;
+    /** Ask the appliance to enable or disable this demand. Rejects when it was not sent. */
+    protected abstract sendEnabled(on: boolean): Promise<void>;
+    /** Names an enable command in the log, as in `heating on failed: ...`. */
+    protected abstract enableLabel(on: boolean): string;
     private readCurrentState;
     private readTargetState;
     /** Heat or Off for a read: a press still settling, else the appliance. */
@@ -124,21 +130,19 @@ export declare abstract class ThermostatAccessory extends BaseAccessory {
     private applyStoredDisplayUnits;
     private writeTargetState;
     private writeTargetTemperature;
-    /**
-     * Send whatever the dial finished on.
-     *
-     * Deliberately not awaited by the HomeKit write: the coalescing window
-     * already exceeds a comfortable share of HAP's budget, so the write answers
-     * immediately and this runs behind it. A failure is logged and the tile is
-     * corrected by the next observation.
-     */
+    /** Start collecting the steps of a drag into one command. */
+    private openSetpointWindow;
+    /** The appliance's own setpoint for a Celsius value, or undefined without limits. */
+    private nativeSetpointFor;
+    /** Send whatever the dial finished on. Rejects when it was not sent. */
     private flushSetpoint;
     /** Put both mode characteristics back to what the appliance last said. */
     private restoreMode;
+    /** Put the dial back to what the appliance last said. */
     private revertTargetTemperature;
     protected primeReadings(observation: ChannelObservation): void;
-    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
-    /** True while a write is in flight, so a stale frame cannot undo it. */
+    protected updateFromObservation(observation: ChannelObservation): void;
+    /** True while a setpoint is being dragged or sent, so a stale frame cannot undo it. */
     private isSettling;
     /**
      * Publish the appliance's own setpoint range to HomeKit.
