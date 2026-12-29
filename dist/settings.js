@@ -15,7 +15,8 @@
  * `api/protocol.ts` instead, next to the code that builds the frames.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_PASSWORD_LENGTH = exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SCHEDULE_WRITE_RECHECK_MS = exports.SWITCH_SETTLE_MS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.FOREIGN_COMMAND_RECHECK_MS = exports.FOREIGN_COMMAND_MAX_WAIT_MS = exports.FOREIGN_COMMAND_REFRESH_MS = exports.CONTROL_RATE_LIMIT_MS = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = exports.RECONNECT_STABLE_SESSION_MS = exports.RECONNECT_BACKOFF_FLOOR_MS = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_NAME_LENGTH = exports.MAX_LOG_FIELD_LENGTH = exports.MAX_UNITS = exports.MAX_CHANNEL = exports.MIN_CHANNEL = exports.STALE_OBSERVATION_INTERVALS = exports.SCHEDULE_WRITE_RECHECK_MS = exports.SWITCH_SETTLE_MS = exports.SETPOINT_COALESCE_MS = exports.HOMEKIT_WRITE_BUDGET_MS = exports.CONTROL_LOCKOUT_MS = exports.CONTROL_INTERVAL_FAIL_CODE = exports.FOREIGN_COMMAND_RECHECK_MS = exports.FOREIGN_COMMAND_MAX_WAIT_MS = exports.FOREIGN_COMMAND_REFRESH_MS = exports.CONTROL_RATE_LIMIT_MS = exports.DESCRIBE_RETRY_SEC = exports.DISCOVERY_BUDGET_MS = exports.UNREACHABLE_REWARN_MS = exports.MIN_REFRESH_DELAY_MS = exports.CREDENTIAL_REFRESH_MARGIN_MS = exports.MQTT_DOWN_GRACE_SEC = exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.MAX_STATUS_INTERVAL_SEC = exports.MIN_STATUS_INTERVAL_SEC = exports.DEFAULT_STATUS_INTERVAL_SEC = exports.GATEWAY_NOT_FOUND_BACKOFF_MAX_MS = exports.RECONNECT_STABLE_SESSION_MS = exports.RECONNECT_BACKOFF_FLOOR_MS = exports.RECONNECT_BACKOFF_MAX_MS = exports.RECONNECT_BACKOFF_BASE_MS = exports.MQTT_PING_TIMEOUT_MS = exports.MQTT_KEEPALIVE_SEC = exports.STATUS_RESPONSE_TIMEOUT_MS = exports.MQTT_SUBSCRIBE_TIMEOUT_MS = exports.MQTT_CONNECT_TIMEOUT_MS = exports.MAX_REST_BYTES = exports.REST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.IOT_REGION = exports.IOT_ENDPOINT = exports.API_BASE = exports.DEFAULT_MODEL = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_PASSWORD_LENGTH = void 0;
 exports.maxObservationAgeMs = maxObservationAgeMs;
 exports.readPluginVersion = readPluginVersion;
 /** npm package name. Must match `package.json` `name` for Homebridge to load us. */
@@ -192,6 +193,16 @@ exports.UNREACHABLE_REWARN_MS = 60 * 60 * 1_000;
  * than a list that came back short.
  */
 exports.DISCOVERY_BUDGET_MS = 45_000;
+/**
+ * Longest wait before asking an appliance that has not described itself again.
+ *
+ * Nothing it sends can be read until it has, so an answer lost at connect would
+ * leave its tiles at No Response until the next sign-in. That happens after a
+ * power cut, when Homebridge and the router are back before the appliance's
+ * gateway. Polling status more often than this shortens the wait too; polling
+ * less often does not lengthen it.
+ */
+exports.DESCRIBE_RETRY_SEC = 120;
 /** Minimum gap between two control commands to one appliance. */
 exports.CONTROL_RATE_LIMIT_MS = 1_000;
 /**

@@ -25,7 +25,7 @@
  * appliance sends for an absent probe, which would be -17.8 °C on the tile
  * and could be acted on by an automation.
  */
-import type { ChannelObservation, ProbeKind, RefreshReason } from '../types';
+import type { ChannelObservation, ProbeKind } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** What an appliance probe is created with. */
@@ -41,6 +41,6 @@ export declare class ProbeAccessory extends BaseAccessory {
     private readNative;
     private readCelsius;
     protected primeReadings(observation: ChannelObservation): void;
-    protected updateFromObservation(observation: ChannelObservation, _reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     private warnAbsent;
 }

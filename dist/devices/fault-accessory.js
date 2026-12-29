@@ -44,7 +44,7 @@ class FaultAccessory extends base_accessory_1.BaseAccessory {
             ? ContactSensorState.CONTACT_DETECTED
             : ContactSensorState.CONTACT_NOT_DETECTED;
     }
-    updateFromObservation(observation, _reason) {
+    updateFromObservation(observation) {
         const { ContactSensorState } = this.host.hap.Characteristic;
         const { errorCode, subErrorCode } = observation.readings;
         this.publish(this.service, this.host.hap.Characteristic.ContactSensorState, errorCode === 0

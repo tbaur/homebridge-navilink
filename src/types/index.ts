@@ -352,8 +352,8 @@ export interface ChannelObservation {
   observedAt: number
 }
 
-/** Why a refresh happened, for logging and for suppressing redundant writes. */
-export type RefreshReason = 'push' | 'poll' | 'post-set' | 'startup'
+/** Why a frame arrived, for logging and metrics. */
+export type RefreshReason = 'push' | 'poll' | 'startup'
 
 /** MQTT session lifecycle, as diagnostics reports it. */
 export type MqttTransportState = 'connecting' | 'running' | 'stopped' | 'auth-failed'
@@ -432,7 +432,7 @@ export interface RefreshableAccessory {
   readonly deviceId: string
   readonly displayName: string
   /** Apply a fresh observation to HomeKit characteristics. */
-  applyObservation(observation: ChannelObservation, reason: RefreshReason): void
+  applyObservation(observation: ChannelObservation): void
   /** Report that the appliance could not be reached. */
   noteUnreachable(error: unknown): void
 }

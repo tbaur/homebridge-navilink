@@ -21,20 +21,18 @@
  * carrying the state from before it, so a press holds the tile for a few
  * seconds. See `press-hold.ts`.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** Appliance power, as a HomeKit switch. */
 export declare class PowerAccessory extends BaseAccessory {
     private readonly service;
-    private hasExplainedGuard;
     /** A press the appliance has not confirmed yet. */
     private readonly hold;
     constructor(init: AccessoryInit);
     private readOn;
     private writeOn;
-    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     stop(): void;
     private restore;
-    private explainGuard;
 }

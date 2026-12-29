@@ -17,7 +17,9 @@
  * because one entry is malformed would be a worse outcome than skipping that
  * entry. Skipped devices are warned about by name and reason, because a device
  * that silently fails to appear is the hardest kind of bug for a user to
- * report.
+ * report. The result also says that something was skipped
+ * ({@link ConfigValidationResult.hasUnusableEntry}), so the platform does not
+ * take a typing mistake for a device that was removed.
  *
  * One rule specific to this plugin: **nothing in here ever puts the password
  * into a message.** Not its length, not a prefix, not "you typed
@@ -217,6 +219,41 @@ function validateAccount(config, errors, warnings) {
     }
     return { email: rawEmail, password };
 }
+/** Every per-device setting that adds or removes a tile. */
+const TILE_SETTINGS = [
+    'dhw',
+    'heating',
+    'power',
+    'recirculation',
+    'recirculationSchedule',
+    'fault',
+    'dhwSensors',
+    'heatingSensors',
+    'outdoorSensor',
+    'temperatureSensors',
+];
+/**
+ * Warn about tile settings that are neither true nor false.
+ *
+ * `"heating": "true"` in a hand-edited file is text, and reads as off. Null
+ * counts as not set.
+ *
+ * @returns true when there was one.
+ */
+function warnUnclearSettings(device, label, warnings) {
+    const unclear = TILE_SETTINGS.filter((key) => {
+        const value = device[key];
+        return value !== undefined && value !== null && typeof value !== 'boolean';
+    });
+    if (unclear.length > 0) {
+        warnings.push(`${label} ${unclear.join(', ')}: must be true or false, without quotes; ignored`);
+    }
+    return unclear.length > 0;
+}
+/** An id for a warning, with its gateway address masked. */
+function maskDeviceId(mac, channel) {
+    return `${(0, redact_1.maskMac)(mac)}:${channel}`;
+}
 /** MAC and channel from `id`, which is what the session addresses. */
 function resolveDeviceIdentity(input) {
     const parsed = (0, identity_1.parseDeviceId)(input.rawId);
@@ -228,7 +265,7 @@ function resolveDeviceIdentity(input) {
     if (input.rawChannel !== undefined) {
         const configured = validateChannel(input.rawChannel, input.label, input.warnings);
         if (configured !== parsed.channel) {
-            input.warnings.push(`${input.label} channel ${forLog(input.rawChannel)} does not match id ${forLog(id)}; `
+            input.warnings.push(`${input.label} channel ${forLog(input.rawChannel)} does not match id ${maskDeviceId(parsed.mac, parsed.channel)}; `
                 + `using channel ${parsed.channel} from the id`);
         }
     }
@@ -322,7 +359,7 @@ function validateConfig(config) {
         pagerdutySignals: false,
     };
     if (typeof config !== 'object' || config === null) {
-        return { errors: ['platform configuration is missing'], warnings, account: undefined, devices: [], options: defaults };
+        return { errors: ['platform configuration is missing'], warnings, account: undefined, devices: [], hasUnusableEntry: false, options: defaults };
     }
     const platform = config;
     const account = validateAccount(platform, errors, warnings);
@@ -338,21 +375,27 @@ function validateConfig(config) {
     const rawDevices = platform.devices;
     if (rawDevices === undefined) {
         errors.push('no devices list');
-        return { errors, warnings, account, devices: [], options };
+        return { errors, warnings, account, devices: [], hasUnusableEntry: false, options };
     }
     if (!Array.isArray(rawDevices)) {
         errors.push('devices must be a list');
-        return { errors, warnings, account, devices: [], options };
+        return { errors, warnings, account, devices: [], hasUnusableEntry: false, options };
     }
     const devices = [];
     const seenIds = new Set();
+    let hasUnusableEntry = false;
     rawDevices.forEach((entry, index) => {
         const device = validateDevice({ entry, index, warnings });
         if (device === undefined) {
+            hasUnusableEntry = true;
             return;
         }
+        if (warnUnclearSettings(entry, `devices[${index}]`, warnings)) {
+            hasUnusableEntry = true;
+        }
         if (seenIds.has(device.id)) {
-            warnings.push(`devices[${index}] repeats id ${forLog(device.id)}; skipping the duplicate`);
+            const mac = (0, identity_1.parseDeviceId)(device.id)?.mac ?? '';
+            warnings.push(`devices[${index}] repeats id ${maskDeviceId(mac, device.channel)}; skipping the duplicate`);
             return;
         }
         seenIds.add(device.id);
@@ -371,7 +414,7 @@ function validateConfig(config) {
     if (options.readOnly && devices.length > 0) {
         warnings.push('readOnly: writes disabled');
     }
-    return { errors, warnings, account, devices, options };
+    return { errors, warnings, account, devices, hasUnusableEntry, options };
 }
 /**
  * Expand validated devices into the accessories to expose.

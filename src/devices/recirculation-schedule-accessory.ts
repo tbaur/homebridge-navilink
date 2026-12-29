@@ -33,8 +33,8 @@
  *
  * The protocol cannot set the flag alone, so the session reads the schedule
  * and sends it back unchanged with the new flag (see `api/schedule.ts`). If
- * the schedule cannot be read exactly, nothing is sent and the tile springs
- * back. The log says why.
+ * the schedule cannot be read exactly, nothing is sent, HomeKit is told the
+ * press failed, and the tile keeps its state. The log says why.
  *
  * ## A press holds the tile until the appliance agrees
  *
@@ -48,8 +48,8 @@
 
 import type { CharacteristicValue, Service } from 'homebridge'
 
-import type { ChannelObservation, RefreshReason } from '../types'
-import { describeError, forLog } from '../utils'
+import type { ChannelObservation } from '../types'
+import { forLog } from '../utils'
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'
 import { PressHold } from './press-hold'
@@ -99,23 +99,19 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
       this.host.log.debug(`${forLog(this.displayName)}: schedule state unknown`)
       throw this.communicationFailure()
     }
-    if (this.declineIfReadOnly()) {
-      this.restore()
-      return
-    }
     const reason = unusableReason(observation)
     if (reason !== undefined) {
       this.warnUnusable(reason)
       throw this.communicationFailure()
     }
-    if ((this.hold.value ?? observation.recirculationScheduleOn) === wantOn) {
-      // Not just tidiness: every press rewrites the whole week, so a press
-      // that changes nothing is a write worth not making.
-      this.host.log.debug(
-        `${forLog(this.displayName)}: already ${wantOn ? 'on schedule' : 'always on'}; nothing sent`,
-      )
+    const isAlready = (this.hold.value ?? observation.recirculationScheduleOn) === wantOn
+    if (this.isSettledByReadOnly(isAlready)) {
       return
     }
+    // A press for the state last seen still goes to the session. It reads the
+    // schedule fresh and writes nothing when the flag is already as asked, so
+    // a week is never rewritten for no reason, and a change made in the app
+    // since the last frame is not missed.
     // Held from before the command leaves, because the stale frame can
     // arrive while the read and the write are still in flight.
     this.hold.start(wantOn)
@@ -126,34 +122,30 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
     const press = this.presses
     const isLatest = (): boolean => press === this.presses
     this.writing = wantOn
-    await this.completeWithinBudget('recirculation schedule', async () => {
-      try {
+    await this.answerWithinBudget('schedule change', this.settle({
+      label: 'schedule change',
+      isAlready,
+      send: async () => {
         await this.host.control(this.deviceId).setRecirculationSchedule(wantOn)
         if (isLatest()) {
           // Written just now, perhaps well after the tap: the window for a
           // stale frame runs from here.
           this.writing = undefined
           this.hold.start(wantOn)
-          this.host.noteOptimisticWrite(this.deviceId, { recirculationScheduleOn: wantOn })
           this.logAction(wantOn ? 'RECIRCULATE ON SCHEDULE' : 'RECIRCULATE ALWAYS')
         }
-      } catch (error) {
-        // Sanitised like every other write failure: the reason can carry text
-        // from a frame.
-        this.warnWriteFailure(`schedule change failed: ${describeError(error)}`)
+      },
+      undo: () => {
         if (isLatest()) {
           this.writing = undefined
           this.hold.end()
           this.restore()
         }
-      }
-    })
+      },
+    }))
   }
 
-  protected override updateFromObservation(
-    observation: ChannelObservation,
-    reason: RefreshReason,
-  ): void {
+  protected override updateFromObservation(observation: ChannelObservation): void {
     const unusable = unusableReason(observation)
     if (unusable !== undefined) {
       // `readOn` refuses while unusable, so the tile is No Response.
@@ -164,7 +156,7 @@ export class RecirculationScheduleAccessory extends BaseAccessory {
     // Usable again (the heater's setting changed back): a later change away
     // deserves its own line.
     this.warnedReason = undefined
-    if (!this.hold.accepts(observation.recirculationScheduleOn, reason)) {
+    if (!this.hold.accepts(observation.recirculationScheduleOn)) {
       return
     }
     this.publish(this.service, this.host.hap.Characteristic.On, observation.recirculationScheduleOn)

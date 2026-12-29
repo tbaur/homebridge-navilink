@@ -60,11 +60,11 @@ A heat-only HomeKit thermostat.
 - **Current temperature** is the outlet temperature, which is what is actually coming out
 - **Current state** shows Heating while the appliance is powered, Off when it is not. There is no per-demand enable for hot water on the families this plugin supports, so the tile cannot show a draw in progress
 
-Setting it to **Off is declined unless `options.allowPowerOff` is on.** On a combi that would stop central heating too, so the request is refused with one explanatory line. With the option on, Off on this tile powers the whole appliance down, the same as the power switch. Setting it to Heat while the appliance is off turns the unit on, including the heating side.
+Setting it to **Off is declined unless `options.allowPowerOff` is on.** On a combi that would stop central heating too, so the request is refused: the Home app says that it did not work, the tile stays at Heat, and the log explains it once. A scene that turns everything off reports the same for this tile. With the option on, Off on this tile powers the whole appliance down, the same as the power switch. Setting it to Heat while the appliance is off turns the unit on, including the heating side.
 
 After you switch either thermostat between Off and Heat, the mode holds where you put it for up to 10 seconds, until a status frame confirms the change. The appliance's first frame after a command can still show the state from before it.
 
-Dragging the slider sends one command. Writes are coalesced over a short window. The value that sticks is whatever the appliance reports afterwards. A setpoint outside the installer's range snaps to the limit, so you can see the clamp.
+Dragging the slider sends one command. Writes are coalesced over a short window. The dial stays where you left it until the appliance confirms. If nothing confirms it within ten seconds, the dial goes back to the setpoint the appliance last reported. A setpoint outside the installer's range snaps to the limit, so you can see the clamp.
 
 ### Heating thermostat (`heating`)
 
@@ -82,7 +82,7 @@ Off by default in configuration. An appliance with no heating loop disables this
 
 The appliance's own power state.
 
-Switching it **on** works. Switching it **off** is refused unless `options.allowPowerOff` is on. The first refusal logs `power-off disabled (allowPowerOff is off)`. The guard exists because "turn off the water heater", said to Siri or swept up by a scene that turns everything off, would stop central heating in a house that may be empty and freezing.
+Switching it **on** works. Switching it **off** is refused unless `options.allowPowerOff` is on. The Home app then says that it did not work, and the first refusal logs `power-off disabled (allowPowerOff is off)`. The guard exists because "turn off the water heater", said to Siri or swept up by a scene that turns everything off, would stop central heating in a house that may be empty and freezing.
 
 Like the recirculation switch, it holds where you put it for up to 10 seconds after a press, until a status frame confirms the change.
 
@@ -100,7 +100,7 @@ The NaviLink app's scheduled-recirculation toggle, with the same meaning. **On**
 
 **Off is not "save energy".** It is the app's meaning, kept on purpose so the tile and the app never disagree: off means the pump runs all the time. Leave this switch out of any "turn everything off" or "leaving home" scene, or such a scene will start recirculating around the clock.
 
-The schedule's contents are never edited. The protocol has no command for the toggle alone: the write that flips it carries the whole week. So each change reads the schedule from the appliance, checks it is complete and well formed, and sends it back unchanged with only the toggle flipped. Each press also asks the heater to describe itself again first, because the recirculation setting can be changed at the heater at any time. A schedule answer is taken only if it answers that press's own read (matched by `sessionID`), so a late answer to an earlier read, which might predate an edit in the app, is never written back. A field the plugin does not recognise anywhere in the schedule is a reason to refuse, not to drop it. If the schedule cannot be read exactly, nothing is sent, the tile springs back, and the log says why (`schedule change failed: weekly schedule did not arrive; nothing sent`). If the schedule is saved in the NaviLink app while a press is reading it, the press sends nothing and says so (`another client wrote the schedule during this press; nothing sent`), because the week it read may be the one that save replaced; press again. A press that would not change anything sends nothing. Presses made in quick succession are written one at a time, and the last one wins. Like the other switches, a press holds the tile for a few seconds until the appliance agrees.
+The schedule's contents are never edited. The protocol has no command for the toggle alone: the write that flips it carries the whole week. So each change reads the schedule from the appliance, checks it is complete and well formed, and sends it back unchanged with only the toggle flipped. Each press also asks the heater to describe itself again first, because the recirculation setting can be changed at the heater at any time. A schedule answer is taken only if it answers that press's own read (matched by `sessionID`), so a late answer to an earlier read, which might predate an edit in the app, is never written back. A field the plugin does not recognise anywhere in the schedule is a reason to refuse, not to drop it. If the schedule cannot be read exactly, nothing is sent, the Home app says that it did not work, and the log says why (`schedule change failed: weekly schedule did not arrive; nothing sent`). If the schedule is saved in the NaviLink app while a press is reading it, the press sends nothing and says so (`another client wrote the schedule during this press; nothing sent`), because the week it read may be the one that save replaced; press again. A press for the state the tile already shows is checked too, because the app may have changed it since: the plugin reads the schedule and writes nothing if it is already right. Presses made in quick succession are written one at a time, and the last one wins. Like the other switches, a press holds the tile for a few seconds until the appliance agrees.
 
 **For an NPE2 heater whose recirculation is a pump it runs itself: Always, Intelligent or Weekly.** The write replaces the whole week, and it has only been tested on an NPE-240A2, so no other family is sent one; a capture from another family is welcome. The settings page offers it on an NPE2 whose recirculation is a pump it runs itself (`onDemandUse: 3`): Internal (through the heater only) or External (through a loop around the house), and whether or not a separate pump is connected to its PCB. It is not offered for None or HotButton or on other families; configured by hand on such a heater, it logs `not available: needs an NPE2 heater with recirculation set to Always, Intelligent or Weekly` once, reads as No Response, and sends nothing. The heater does not report whether that pump is set to Always, Intelligent or Weekly: every frame the cloud sends is the same in all three, and the NaviLink app looks the same in all three too, its schedule toggle included. So the plugin cannot hide the switch in any of them. It has been tested in all three on an NPE-240A2: each write was accepted, the heater stayed on the setting chosen at its panel, and the week in the app was unchanged. What the toggle means depends on the setting:
 
@@ -159,7 +159,9 @@ An appliance with no probe reports `0`. The plugin treats that as absent, not as
 
 **A restart does not show 32 °F.** When the Home app loads its accessory list, HAP-NodeJS answers 0 °C, which the app shows as 32 °F, for any temperature it cannot read, not No Response. So the plugin keeps each appliance's last reading in the accessory cache. After a restart that reading answers reads until the first live frame, and only while it is younger than three poll intervals, the same limit a live reading has. Writes never use it: a setpoint or switch change waits for a live reading. After a longer stop, or while the cloud cannot be reached, there is no reading to give, and the Home app can still show 32 °F for a few seconds until the appliance reports.
 
-**Never loses your rooms.** A broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`).
+**Never loses your rooms.** A broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`). If only part of `devices` cannot be read, the rest keeps working, and tiles that may belong to the unreadable part stay at No Response until you fix it (`keeping ... at No Response until the device settings above are fixed`). Their rooms, scenes and automations are kept.
+
+**A command that did not happen says so.** When a command fails, is refused by a setting, or cannot be sent because the appliance has not been heard from, the Home app shows an error and the tile keeps its real state. If the cloud takes longer than 2.5 seconds, HomeKit is answered first, and the tile goes back if the command then fails. A command for the state a tile already shows is sent anyway, because someone may have used the wall controller or the app since the last reading.
 
 **Control is rate-limited, and the cloud's own limit is honoured.** Commands to one gateway leave at least a second apart. Commands that arrive together, from a scene that touches several tiles, are queued in order, not sent together. When the cloud refuses one for arriving too soon, the log is `rate limited` and the plugin pauses for 30 seconds. It does not keep sending to a channel that is already refusing, and a credential refresh in the middle of that pause does not cut it short.
 
@@ -288,6 +290,13 @@ A write that was declined by a rule rather than by the appliance:
 
 ```
 Boiler Hot Water: readOnly; write ignored
+```
+
+A write that failed. The Home app shows an error for it too:
+
+```
+Boiler Power: power failed: the appliance is not connected
+Boiler Power: power change not sent; no reading from the appliance yet
 ```
 
 An outage, and its recovery. Every outage warns on the way in so that it gets a matching line on the way out; without one, a log shows the cloud failing and never recovering:
@@ -436,6 +445,8 @@ NaviLink REST is being treated as down. Sign-in is paused until the cooldown; ti
 
 **14. `Boiler: not reporting`**
 The connection to NaviLink is up, but this appliance has stopped answering. Check the gateway in the NaviLink app. The tiles come back on their own with `reporting again`.
+
+After a power cut the line can be `Boiler: has not described itself yet; asking again every 120s` instead. Homebridge came back before the appliance's gateway did. The plugin keeps asking, and the tiles start working when it answers.
 
 **15. `the account has no gateway matching any configured device`**
 Every configured `id` names a gateway that the account does not list. Sign in on the settings page to rewrite the ids, or check that the appliance is still on this NaviLink account.

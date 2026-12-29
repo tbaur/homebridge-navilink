@@ -4,7 +4,7 @@
  * Licensed under the Apache License, Version 2.0
  * See LICENSE file for full license text
  *
- * @fileoverview Holding a switch at a press until the appliance agrees.
+ * @fileoverview Holding a tile at a press until the appliance agrees.
  *
  * The appliance's first status frame after a command has been seen still
  * carrying the state from before it. A switch that shows every frame as it
@@ -12,19 +12,22 @@
  * frame lands, which reads as a press that failed and then changed its mind.
  *
  * So for {@link SWITCH_SETTLE_MS} after a press, a frame that disagrees with
- * it is not shown. The first frame from the appliance that agrees ends the
- * hold. The plugin's own optimistic `post-set` frame says what was asked for,
- * so it confirms nothing. If nothing agrees in time, the owner is told to show
- * what the appliance last said, so a press that did nothing still shows as
- * nothing.
+ * it is not shown. The first frame that agrees ends the hold. If nothing agrees
+ * in time, the owner is told to show what the appliance last said, so a press
+ * that did nothing still shows as nothing.
+ *
+ * The pressed state lives here and nowhere else. It is never written into the
+ * appliance's observation, which would leave nothing true to go back to.
  */
 
 import { SWITCH_SETTLE_MS } from '../settings'
-import type { RefreshReason } from '../types'
 
-/** One switch's unconfirmed press, if it has one. */
-export class PressHold {
-  private pending: { on: boolean; timer: ReturnType<typeof setTimeout> } | undefined
+/** One tile's unconfirmed press, if it has one. A number for a setpoint. */
+export class PressHold<T extends boolean | number = boolean> {
+  private pending: { value: T; timer: ReturnType<typeof setTimeout> } | undefined
+
+  /** Presses so far, so an older one can tell that it was replaced. */
+  private presses = 0
 
   /**
    * @param onExpire Called when the window passes with no frame agreeing, so
@@ -33,19 +36,35 @@ export class PressHold {
   constructor(private readonly onExpire: () => void) {}
 
   /** The pressed state while the hold lasts, otherwise undefined. */
-  get value(): boolean | undefined {
-    return this.pending?.on
+  get value(): T | undefined {
+    return this.pending?.value
   }
 
-  /** Hold at `on` from now, replacing any earlier hold. */
-  start(on: boolean): void {
+  /**
+   * Hold at `value` from now, replacing any earlier hold.
+   *
+   * @returns this press, for {@link isLatest}.
+   */
+  start(value: T): number {
     this.end()
+    this.presses += 1
     const timer = setTimeout(() => {
       this.pending = undefined
       this.onExpire()
     }, SWITCH_SETTLE_MS)
     timer.unref?.()
-    this.pending = { on, timer }
+    this.pending = { value, timer }
+    return this.presses
+  }
+
+  /**
+   * True while no later press has been made.
+   *
+   * Two commands can be in flight at once. The older one failing must not end
+   * the newer one's hold, or put the tile back over it.
+   */
+  isLatest(press: number): boolean {
+    return press === this.presses
   }
 
   /** Drop the hold, as after a failed press or when the accessory stops. */
@@ -59,16 +78,15 @@ export class PressHold {
   /**
    * True when a frame's value may be shown.
    *
-   * False while a hold disagrees with the frame, or while the frame is the
-   * plugin's own optimistic one. A frame from the appliance that agrees ends
-   * the hold and may be shown.
+   * False while a hold disagrees with the frame. A frame that agrees ends the
+   * hold and may be shown.
    */
-  accepts(value: boolean, reason: RefreshReason): boolean {
+  accepts(value: T): boolean {
     const held = this.pending
     if (held === undefined) {
       return true
     }
-    if (reason === 'post-set' || value !== held.on) {
+    if (value !== held.value) {
       return false
     }
     this.end()

@@ -34,6 +34,7 @@ import {
   tokens,
   type FakeRest,
 } from '../helpers/cloud'
+import channelInfoFrame from '../fixtures/ncb-240e.channelinfo.json'
 import channelStatusFrame from '../fixtures/ncb-240e.channelstatus.json'
 import { fakeLogger } from '../helpers/hap'
 
@@ -507,17 +508,6 @@ describe('observations', () => {
     await built.session.stop()
   })
 
-  it('does not treat an optimistic write as a fresh reading', async () => {
-    const built = await started({ statusIntervalSec: 60 })
-    built.connection.deliverChannelInfo()
-    built.connection.deliverChannelStatus()
-    await drain()
-    built.session.applyOptimisticWrite(DEVICE_ID, { dhwSetpoint: 130 })
-    built.setNow(NOW + 60_000 * 4)
-    expect(built.session.observationFor(DEVICE_ID)).toBeUndefined()
-    await built.session.stop()
-  })
-
   it('notifies after a poll when the last frame is now too old', async () => {
     const polls: Array<() => void> = []
     const realSetInterval = global.setInterval.bind(global)
@@ -534,8 +524,11 @@ describe('observations', () => {
     built.connection.deliverChannelStatus()
     await drain()
     built.setNow(NOW + 60_000 * 4)
-    expect(polls).toHaveLength(1)
-    polls[0]!()
+    // The status poll, and the check for an appliance that has not described itself.
+    expect(polls).toHaveLength(2)
+    for (const poll of polls) {
+      poll()
+    }
     await drain()
     expect(built.stale).toContain(DEVICE_ID)
     await built.session.stop()
@@ -616,29 +609,98 @@ describe('observations', () => {
     expect(built.observed).toHaveLength(0)
     await built.session.stop()
   })
+})
 
-  it('reports an optimistic write so the tile settles before the appliance answers', async () => {
-    const built = await started()
+describe('an appliance that has not described itself', () => {
+  /** How many times the session has asked for a channel description. */
+  const asks = (built: Built): number => (
+    built.connection.published.filter((entry) => entry.topic === buildTopics(IDENTITY).start).length
+  )
+
+  /** The recorded description, with every channel reporting this temperature type. */
+  function withScale(temperatureType: number): Record<string, unknown> {
+    const { channelInfo } = channelInfoFrame.response
+    return {
+      channelInfo: {
+        ...channelInfo,
+        channelList: channelInfo.channelList.map((entry) => ({
+          ...entry,
+          channel: { ...entry.channel, temperatureType },
+        })),
+      },
+    }
+  }
+
+  async function waiting(overrides: Parameters<typeof build>[0] = {}): Promise<Built> {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] })
+    return started({ statusIntervalSec: 120, ...overrides })
+  }
+
+  async function pass(ms: number): Promise<void> {
+    jest.advanceTimersByTime(ms)
+    await drain()
+  }
+
+  /** Stopping waits on a timer, which only moves when it is told to. */
+  async function stop(built: Built): Promise<void> {
+    const stopping = built.session.stop()
+    jest.advanceTimersByTime(100)
+    await stopping
+  }
+
+  it('is asked again until it answers, as after a power cut that Homebridge comes back from first', async () => {
+    const built = await waiting()
+    expect(asks(built)).toBe(1)
+
+    await pass(120_000)
+    await pass(120_000)
+    expect(asks(built)).toBe(3)
+
     built.connection.deliverChannelInfo()
     built.connection.deliverChannelStatus()
     await drain()
-    built.observed.length = 0
-
-    const observedAt = built.session.observationFor(DEVICE_ID)?.observedAt
-    built.setNow(NOW + 5_000)
-    built.session.applyOptimisticWrite(DEVICE_ID, { dhwSetpoint: 130 })
-    expect(built.observed).toHaveLength(1)
-    expect(built.observed[0]?.reason).toBe('post-set')
-    expect(built.observed[0]?.observation.dhwSetpoint).toBe(130)
-    expect(built.observed[0]?.observation.observedAt).toBe(observedAt)
-    await built.session.stop()
+    expect(built.session.observationFor(DEVICE_ID)).toBeDefined()
+    await pass(120_000)
+    expect(asks(built)).toBe(3)
+    await stop(built)
   })
 
-  it('does not invent state when an optimistic write arrives before any frame', async () => {
-    const built = await started()
-    built.session.applyOptimisticWrite(DEVICE_ID, { dhwSetpoint: 130 })
-    expect(built.observed).toHaveLength(0)
-    await built.session.stop()
+  it('is asked again when it answered before it knew its own temperature scale', async () => {
+    const built = await waiting()
+    built.connection.deliverChannelInfo(withScale(0))
+    built.connection.deliverChannelStatus()
+    await drain()
+    expect(built.session.observationFor(DEVICE_ID)).toBeUndefined()
+
+    await pass(120_000)
+    expect(asks(built)).toBe(2)
+    built.connection.deliverChannelInfo()
+    built.connection.deliverChannelStatus()
+    await drain()
+    expect(built.session.observationFor(DEVICE_ID)).toBeDefined()
+    await stop(built)
+  })
+
+  it('does not wait an hour because status is polled hourly', async () => {
+    const built = await waiting({ statusIntervalSec: 3_600 })
+    await pass(120_000)
+    expect(asks(built)).toBe(2)
+    await stop(built)
+  })
+
+  it('says why the tiles are not working, once', async () => {
+    const built = await waiting()
+    await pass(120_000)
+    await pass(120_000)
+    const said = built.log.calls.filter((line) => line.startsWith('warn ') && line.includes('has not described itself'))
+    expect(said).toEqual(['warn Boiler: has not described itself yet; asking again every 120s'])
+    await stop(built)
+  })
+
+  it('leaves no timer behind when the session stops', async () => {
+    const built = await waiting()
+    await stop(built)
+    expect(jest.getTimerCount()).toBe(0)
   })
 })
 
@@ -699,7 +761,6 @@ describe('publishing control', () => {
       .rejects.toThrow(ControlRejectedError)
     await built.session.stop()
   })
-
 })
 
 describe('the cloud control lockout', () => {

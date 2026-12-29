@@ -225,6 +225,17 @@ export const UNREACHABLE_REWARN_MS = 60 * 60 * 1_000
  */
 export const DISCOVERY_BUDGET_MS = 45_000
 
+/**
+ * Longest wait before asking an appliance that has not described itself again.
+ *
+ * Nothing it sends can be read until it has, so an answer lost at connect would
+ * leave its tiles at No Response until the next sign-in. That happens after a
+ * power cut, when Homebridge and the router are back before the appliance's
+ * gateway. Polling status more often than this shortens the wait too; polling
+ * less often does not lengthen it.
+ */
+export const DESCRIBE_RETRY_SEC = 120
+
 /** Minimum gap between two control commands to one appliance. */
 export const CONTROL_RATE_LIMIT_MS = 1_000
 

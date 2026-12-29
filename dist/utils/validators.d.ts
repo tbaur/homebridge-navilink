@@ -16,7 +16,9 @@
  * because one entry is malformed would be a worse outcome than skipping that
  * entry. Skipped devices are warned about by name and reason, because a device
  * that silently fails to appear is the hardest kind of bug for a user to
- * report.
+ * report. The result also says that something was skipped
+ * ({@link ConfigValidationResult.hasUnusableEntry}), so the platform does not
+ * take a typing mistake for a device that was removed.
  *
  * One rule specific to this plugin: **nothing in here ever puts the password
  * into a message.** Not its length, not a prefix, not "you typed
@@ -49,6 +51,13 @@ export interface ConfigValidationResult {
     account: ResolvedAccount | undefined;
     /** Devices that survived validation, in configuration order. */
     devices: ResolvedDevice[];
+    /**
+     * True when an entry was skipped, or a tile setting was not true or false.
+     *
+     * The list above is then shorter than what the user meant, so an accessory
+     * that nothing in it asks for may still be wanted.
+     */
+    hasUnusableEntry: boolean;
     options: ResolvedPlatformOptions;
 }
 /**

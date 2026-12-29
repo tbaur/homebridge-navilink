@@ -62,11 +62,17 @@ export declare class NaviLinkSignals {
      * Does not write the current appliances: their fault state is not known
      * until a status frame arrives. The list comes from config, so an empty one
      * means no appliance is configured, and every fault row is resolved.
+     *
+     * With `keepOthers`, nothing is resolved: part of the configuration could not
+     * be read, so an appliance missing from the list may still be configured and
+     * still have a fault.
      */
     syncDevices(devices: readonly {
         id: string;
         name: string;
-    }[]): void;
+    }[], options?: {
+        keepOthers?: boolean;
+    }): void;
     /**
      * Resolve every active signal.
      *

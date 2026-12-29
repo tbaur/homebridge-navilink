@@ -76,16 +76,6 @@ export interface AccessoryHost {
 
   /** Send a command to an appliance. */
   control(deviceId: string): ControlIntent
-
-  /**
-   * Adopt the result of a write immediately.
-   *
-   * A control command is acknowledged long before a status frame reflects it,
-   * and a tile that springs back to its old value for a second looks like a
-   * write that failed. This lets an accessory publish what it just asked for,
-   * which the next real observation then confirms or corrects.
-   */
-  noteOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void
 }
 
 /** What an accessory is handed when it is constructed. */

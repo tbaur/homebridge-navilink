@@ -52,6 +52,13 @@ class NaviLinkPlatform {
     restored = new Map();
     /** Live accessory handlers, by UUID. */
     handlers = new Map();
+    /**
+     * Handlers for tiles kept only because the configuration could not be read
+     * in full. They answer No Response and refuse every write.
+     */
+    heldHandlers = [];
+    /** True when the configuration asks for more than could be understood. */
+    hasUnusableEntry = false;
     devices = new Map();
     options = {
         statusIntervalSec: settings_1.DEFAULT_STATUS_INTERVAL_SEC,
@@ -99,6 +106,7 @@ class NaviLinkPlatform {
             this.log.warn(warning);
         }
         this.options = result.options;
+        this.hasUnusableEntry = result.hasUnusableEntry;
         if (result.errors.length > 0 || result.account === undefined) {
             this.disabled = true;
             for (const error of result.errors) {
@@ -152,11 +160,11 @@ class NaviLinkPlatform {
                 this.signals?.setAuthenticationRejected(result === 'rejected');
             },
         });
-        session.onObservation((deviceId, observation, reason) => {
+        session.onObservation((deviceId, observation) => {
             this.carriedOver.delete(deviceId);
             this.saveObservation(deviceId, observation);
             this.noteFault(deviceId, observation);
-            this.distribute(deviceId, observation, reason);
+            this.distribute(deviceId, observation);
         });
         session.onUnreachable((error) => this.markAllUnreachable(error));
         session.onStale((deviceId) => this.markDeviceUnreachable(deviceId));
@@ -167,7 +175,7 @@ class NaviLinkPlatform {
     }
     async stop() {
         this.stopDiagnostics();
-        for (const handler of this.handlers.values()) {
+        for (const handler of [...this.handlers.values(), ...this.heldHandlers]) {
             handler.stop();
         }
         this.handlers.clear();
@@ -211,7 +219,7 @@ class NaviLinkPlatform {
                 log: this.log,
             });
         }
-        this.signals.syncDevices(devices);
+        this.signals.syncDevices(devices, { keepOthers: this.hasUnusableEntry });
     }
     /** Resolve every active signal. Leaves the store alone when it is not there. */
     retirePagerDuty() {
@@ -266,18 +274,20 @@ class NaviLinkPlatform {
         this.log.warn(`${this.restored.size} cached accessory(ies) inactive (config invalid)`);
     }
     /**
-     * Bind GET handlers on a restored tile so HomeKit shows No Response.
+     * Bind handlers on a restored tile so HomeKit shows No Response.
      *
-     * Without handlers, HAP keeps serving the last persisted value. The
-     * platform is disabled, so every read must fail as a communication error.
+     * Without handlers, HAP keeps serving the last persisted value, and accepts
+     * a write as done. Nothing is running for this tile, so every read and every
+     * write must fail as a communication error.
      */
     reviveAsUnavailable(accessory) {
         const context = (0, utils_1.parseAccessoryContext)(accessory.context);
         if (context === undefined) {
+            this.refuseEverything(accessory);
             return;
         }
         const init = {
-            host: this,
+            host: this.unavailableHost(),
             accessory,
             deviceId: context.deviceId,
             displayName: accessory.displayName,
@@ -288,8 +298,66 @@ class NaviLinkPlatform {
         if (handler === undefined) {
             return;
         }
-        this.handlers.set(accessory.UUID, handler);
-        handler.noteUnreachable(new Error('the NaviLink platform is disabled'));
+        this.heldHandlers.push(handler);
+    }
+    /**
+     * Refuse every read and write on a tile whose cache entry does not say what
+     * it is, so no handler class can be chosen for it.
+     */
+    refuseEverything(accessory) {
+        const { Characteristic, Service: HapService, HapStatusError, HAPStatus } = this.hap;
+        const refuse = () => {
+            throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+        };
+        const readings = [
+            [HapService.Switch, [Characteristic.On]],
+            [HapService.Thermostat, [
+                    Characteristic.CurrentHeatingCoolingState,
+                    Characteristic.TargetHeatingCoolingState,
+                    Characteristic.CurrentTemperature,
+                    Characteristic.TargetTemperature,
+                ]],
+            [HapService.TemperatureSensor, [Characteristic.CurrentTemperature]],
+            [HapService.ContactSensor, [Characteristic.ContactSensorState]],
+        ];
+        for (const [type, names] of readings) {
+            const service = accessory.services.find((candidate) => candidate.UUID === type.UUID);
+            for (const name of names) {
+                service?.getCharacteristic(name).onGet(refuse).onSet(refuse);
+            }
+        }
+    }
+    /** What a tile that nothing is running for sees: no reading, and no way to send. */
+    unavailableHost() {
+        const refuse = () => Promise.reject(new utils_1.ControlRejectedError('not configured'));
+        return {
+            api: this.api,
+            hap: this.hap,
+            log: this.log,
+            pluginVersion: this.pluginVersion,
+            isReadOnly: false,
+            observationFor: () => undefined,
+            readableObservationFor: () => undefined,
+            control: () => ({
+                setPower: refuse,
+                setHeating: refuse,
+                setDomesticHotWaterSetpoint: refuse,
+                setHeatingSetpoint: refuse,
+                setRecirculation: refuse,
+                setRecirculationSchedule: refuse,
+            }),
+        };
+    }
+    /**
+     * Keep tiles that nothing in the configuration asks for, because part of the
+     * configuration could not be read and they may belong to that part.
+     */
+    holdUnmatched(accessories) {
+        for (const accessory of accessories) {
+            this.reviveAsUnavailable(accessory);
+        }
+        const names = accessories.map((accessory) => (0, utils_1.forLog)(accessory.displayName)).join(', ');
+        this.log.warn(`keeping ${names} at No Response until the device settings above are fixed`);
     }
     /**
      * Bring the registered accessory set in line with configuration.
@@ -306,7 +374,12 @@ class NaviLinkPlatform {
         const stale = [...this.restored.entries()]
             .filter(([uuid]) => !wanted.has(uuid))
             .map(([, accessory]) => accessory);
-        if (stale.length > 0) {
+        if (stale.length > 0 && this.hasUnusableEntry) {
+            // Removing a tile takes its room, scenes and automations with it, which
+            // is far too much for a typing mistake to cost.
+            this.holdUnmatched(stale);
+        }
+        else if (stale.length > 0) {
             for (const accessory of stale) {
                 this.log.info(`removing ${(0, utils_1.forLog)(accessory.displayName)}`);
                 this.restored.delete(accessory.UUID);
@@ -450,7 +523,7 @@ class NaviLinkPlatform {
         return age >= 0 && age <= (0, settings_1.maxObservationAgeMs)(this.options.statusIntervalSec);
     }
     // --- Fan-out ----------------------------------------------------------------
-    distribute(deviceId, observation, reason) {
+    distribute(deviceId, observation) {
         this.noteCloudReachable();
         this.noteDeviceReporting(deviceId);
         const model = this.modelFor(deviceId);
@@ -461,7 +534,7 @@ class NaviLinkPlatform {
                     model,
                     ...(firmware === undefined ? {} : { firmware }),
                 });
-                handler.applyObservation(observation, reason);
+                handler.applyObservation(observation);
             }
         }
     }
@@ -560,9 +633,6 @@ class NaviLinkPlatform {
         }
         return carried;
     }
-    noteOptimisticWrite(deviceId, patch) {
-        this.session?.applyOptimisticWrite(deviceId, patch);
-    }
     /**
      * The commands an accessory may issue, with this plugin's rules applied.
      *
@@ -573,7 +643,7 @@ class NaviLinkPlatform {
     control(deviceId) {
         const send = (spec) => {
             if (this.options.readOnly) {
-                return Promise.reject(new utils_1.ControlRejectedError(`readOnly; ${spec.what} not sent`));
+                return Promise.reject(new utils_1.ControlDeclinedError(`readOnly; ${spec.what} not sent`));
             }
             const session = this.session;
             if (session === undefined) {
@@ -598,7 +668,7 @@ class NaviLinkPlatform {
         return {
             setPower: async (on) => {
                 if (!on && !this.options.allowPowerOff) {
-                    throw new utils_1.ControlRejectedError('power-off disabled (allowPowerOff is off)');
+                    throw new utils_1.ControlDeclinedError('power-off disabled (allowPowerOff is off)');
                 }
                 await send({
                     command: protocol_1.Command.POWER,
@@ -641,7 +711,7 @@ class NaviLinkPlatform {
             // two gates apply.
             setRecirculationSchedule: async (on) => {
                 if (this.options.readOnly) {
-                    throw new utils_1.ControlRejectedError('readOnly; a recirculation schedule change not sent');
+                    throw new utils_1.ControlDeclinedError('readOnly; a recirculation schedule change not sent');
                 }
                 const session = this.session;
                 if (session === undefined) {

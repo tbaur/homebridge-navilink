@@ -16,7 +16,9 @@
  * because one entry is malformed would be a worse outcome than skipping that
  * entry. Skipped devices are warned about by name and reason, because a device
  * that silently fails to appear is the hardest kind of bug for a user to
- * report.
+ * report. The result also says that something was skipped
+ * ({@link ConfigValidationResult.hasUnusableEntry}), so the platform does not
+ * take a typing mistake for a device that was removed.
  *
  * One rule specific to this plugin: **nothing in here ever puts the password
  * into a message.** Not its length, not a prefix, not "you typed
@@ -72,6 +74,13 @@ export interface ConfigValidationResult {
   account: ResolvedAccount | undefined
   /** Devices that survived validation, in configuration order. */
   devices: ResolvedDevice[]
+  /**
+   * True when an entry was skipped, or a tile setting was not true or false.
+   *
+   * The list above is then shorter than what the user meant, so an accessory
+   * that nothing in it asks for may still be wanted.
+   */
+  hasUnusableEntry: boolean
   options: ResolvedPlatformOptions
 }
 
@@ -281,6 +290,48 @@ function validateAccount(
   return { email: rawEmail, password }
 }
 
+/** Every per-device setting that adds or removes a tile. */
+const TILE_SETTINGS = [
+  'dhw',
+  'heating',
+  'power',
+  'recirculation',
+  'recirculationSchedule',
+  'fault',
+  'dhwSensors',
+  'heatingSensors',
+  'outdoorSensor',
+  'temperatureSensors',
+] as const satisfies readonly (keyof NaviLinkDeviceConfig)[]
+
+/**
+ * Warn about tile settings that are neither true nor false.
+ *
+ * `"heating": "true"` in a hand-edited file is text, and reads as off. Null
+ * counts as not set.
+ *
+ * @returns true when there was one.
+ */
+function warnUnclearSettings(
+  device: Partial<NaviLinkDeviceConfig>,
+  label: string,
+  warnings: string[],
+): boolean {
+  const unclear = TILE_SETTINGS.filter((key) => {
+    const value: unknown = device[key]
+    return value !== undefined && value !== null && typeof value !== 'boolean'
+  })
+  if (unclear.length > 0) {
+    warnings.push(`${label} ${unclear.join(', ')}: must be true or false, without quotes; ignored`)
+  }
+  return unclear.length > 0
+}
+
+/** An id for a warning, with its gateway address masked. */
+function maskDeviceId(mac: string, channel: number): string {
+  return `${maskMac(mac)}:${channel}`
+}
+
 /** MAC and channel from `id`, which is what the session addresses. */
 function resolveDeviceIdentity(input: {
   rawId: unknown
@@ -301,7 +352,7 @@ function resolveDeviceIdentity(input: {
     const configured = validateChannel(input.rawChannel, input.label, input.warnings)
     if (configured !== parsed.channel) {
       input.warnings.push(
-        `${input.label} channel ${forLog(input.rawChannel)} does not match id ${forLog(id)}; `
+        `${input.label} channel ${forLog(input.rawChannel)} does not match id ${maskDeviceId(parsed.mac, parsed.channel)}; `
         + `using channel ${parsed.channel} from the id`,
       )
     }
@@ -414,7 +465,7 @@ export function validateConfig(config: unknown): ConfigValidationResult {
   }
 
   if (typeof config !== 'object' || config === null) {
-    return { errors: ['platform configuration is missing'], warnings, account: undefined, devices: [], options: defaults }
+    return { errors: ['platform configuration is missing'], warnings, account: undefined, devices: [], hasUnusableEntry: false, options: defaults }
   }
   const platform = config as Partial<NaviLinkPlatformConfig>
   const account = validateAccount(platform, errors, warnings)
@@ -435,22 +486,28 @@ export function validateConfig(config: unknown): ConfigValidationResult {
   const rawDevices = platform.devices
   if (rawDevices === undefined) {
     errors.push('no devices list')
-    return { errors, warnings, account, devices: [], options }
+    return { errors, warnings, account, devices: [], hasUnusableEntry: false, options }
   }
   if (!Array.isArray(rawDevices)) {
     errors.push('devices must be a list')
-    return { errors, warnings, account, devices: [], options }
+    return { errors, warnings, account, devices: [], hasUnusableEntry: false, options }
   }
 
   const devices: ResolvedDevice[] = []
   const seenIds = new Set<string>()
-  rawDevices.forEach((entry, index) => {
+  let hasUnusableEntry = false
+  rawDevices.forEach((entry: unknown, index) => {
     const device = validateDevice({ entry, index, warnings })
     if (device === undefined) {
+      hasUnusableEntry = true
       return
     }
+    if (warnUnclearSettings(entry as Partial<NaviLinkDeviceConfig>, `devices[${index}]`, warnings)) {
+      hasUnusableEntry = true
+    }
     if (seenIds.has(device.id)) {
-      warnings.push(`devices[${index}] repeats id ${forLog(device.id)}; skipping the duplicate`)
+      const mac = parseDeviceId(device.id)?.mac ?? ''
+      warnings.push(`devices[${index}] repeats id ${maskDeviceId(mac, device.channel)}; skipping the duplicate`)
       return
     }
     seenIds.add(device.id)
@@ -471,7 +528,7 @@ export function validateConfig(config: unknown): ConfigValidationResult {
     warnings.push('readOnly: writes disabled')
   }
 
-  return { errors, warnings, account, devices, options }
+  return { errors, warnings, account, devices, hasUnusableEntry, options }
 }
 
 /**

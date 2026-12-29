@@ -105,10 +105,12 @@ export declare class NaviLinkSession {
     private sessionEnded;
     private backoffSleep;
     private statusTimer;
+    /** Asks again for a description that did not arrive. */
+    private describeTimer;
     private refreshTimer;
     /** Set when the account was rejected, which stops the loop permanently. */
     private fatal;
-    /** True while a poll, not a push or a post-set, is asking for status. */
+    /** True while a poll, not a push, is asking for status. */
     private pollInFlight;
     /** Aborts in-flight REST so shutdown does not wait out a 30s request deadline. */
     private readonly abort;
@@ -188,6 +190,10 @@ export declare class NaviLinkSession {
     private readonly warnedOffline;
     /** Configured gateways already warned about as missing from the account. */
     private readonly warnedMissing;
+    /** Configured appliances (by id) already warned about as not on their gateway. */
+    private readonly warnedMissingChannel;
+    /** Gateways already warned about as not having described themselves. */
+    private readonly warnedUndescribed;
     /** True once a no-matching-gateway failure has been explained at warn. */
     private hasWarnedNoGateway;
     constructor(options: NaviLinkSessionOptions);
@@ -209,15 +215,6 @@ export declare class NaviLinkSession {
      * file header on why a stale reading is not returned.
      */
     observationFor(deviceId: string): ChannelObservation | undefined;
-    /**
-     * Adopt the effect of a write before the appliance confirms it.
-     *
-     * The tile should settle on what was asked for rather than flicking back to
-     * the old value for the second it takes a status frame to arrive. The next
-     * real observation overwrites this wholesale, so a write that silently did
-     * nothing corrects itself rather than sticking.
-     */
-    applyOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void;
     /** Start the session and keep it running until {@link stop}. */
     start(): void;
     /** Stop the session and release everything it holds. */
@@ -499,7 +496,22 @@ export declare class NaviLinkSession {
     private emit;
     private notifyUnreachable;
     private scheduleStatusPolling;
-    /** Ask every known channel, labelled as a poll so accessories can tell. */
+    /**
+     * Keep asking an appliance what it is until it has said.
+     *
+     * On its own timer rather than from the answer: a gateway that replies
+     * before it has heard from its appliance sends `temperatureType: 0`, and
+     * asking again as soon as that arrives would be a loop at network speed.
+     */
+    private scheduleDescribing;
+    /**
+     * True when a gateway's description is enough to read its status frames.
+     *
+     * A configured channel that a complete description leaves out is not asked
+     * about again: it is not on that gateway, and the log has said so.
+     */
+    private isDescribed;
+    /** Ask every known channel, labelled as a poll. */
     private pollAllStatus;
     /**
      * Report appliances whose last frame is now too old.

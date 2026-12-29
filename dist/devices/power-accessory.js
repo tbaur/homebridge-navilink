@@ -24,13 +24,11 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PowerAccessory = void 0;
-const utils_1 = require("../utils");
 const base_accessory_1 = require("./base-accessory");
 const press_hold_1 = require("./press-hold");
 /** Appliance power, as a HomeKit switch. */
 class PowerAccessory extends base_accessory_1.BaseAccessory {
     service;
-    hasExplainedGuard = false;
     /** A press the appliance has not confirmed yet. */
     hold = new press_hold_1.PressHold(() => this.restore());
     constructor(init) {
@@ -49,38 +47,35 @@ class PowerAccessory extends base_accessory_1.BaseAccessory {
     }
     async writeOn(value) {
         const wantOn = value === true;
-        if (this.declineIfReadOnly()) {
-            this.restore();
+        const observation = this.requireLiveState('power change');
+        const isAlready = (this.hold.value ?? observation.power) === wantOn;
+        if (this.isSettledByReadOnly(isAlready)) {
             return;
         }
-        const observation = this.host.observationFor(this.deviceId);
-        if (observation !== undefined && observation.power === wantOn) {
-            this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: already ${wantOn ? 'on' : 'off'}; nothing sent`);
-            return;
-        }
+        // Sent even when the appliance looks to be in this state already. The last
+        // frame can be minutes old, and the wall panel or the app may have changed
+        // it since; the control gate spaces the commands of a scene.
+        //
         // Held from before the command leaves, because the stale frame can
         // arrive while the send is still in flight.
-        this.hold.start(wantOn);
-        await this.completeWithinBudget('power change', async () => {
-            try {
+        const press = this.hold.start(wantOn);
+        await this.answerWithinBudget('power', this.settle({
+            label: 'power',
+            isAlready,
+            send: async () => {
                 await this.host.control(this.deviceId).setPower(wantOn);
-                this.host.noteOptimisticWrite(this.deviceId, { power: wantOn });
                 this.logAction(wantOn ? 'POWER ON' : 'POWER OFF');
-            }
-            catch (error) {
-                this.hold.end();
-                if (error instanceof utils_1.ControlRejectedError) {
-                    this.explainGuard(error);
+            },
+            undo: () => {
+                if (this.hold.isLatest(press)) {
+                    this.hold.end();
+                    this.restore();
                 }
-                else {
-                    this.warnWriteFailure(`power failed: ${(0, utils_1.describeError)(error)}`);
-                }
-                this.restore();
-            }
-        });
+            },
+        }));
     }
-    updateFromObservation(observation, reason) {
-        if (!this.hold.accepts(observation.power, reason)) {
+    updateFromObservation(observation) {
+        if (!this.hold.accepts(observation.power)) {
             return;
         }
         this.publish(this.service, this.host.hap.Characteristic.On, observation.power);
@@ -96,14 +91,6 @@ class PowerAccessory extends base_accessory_1.BaseAccessory {
             return;
         }
         this.service.updateCharacteristic(this.host.hap.Characteristic.On, observation.power);
-    }
-    explainGuard(error) {
-        if (this.hasExplainedGuard || this.isStopped) {
-            this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
-            return;
-        }
-        this.hasExplainedGuard = true;
-        this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
     }
 }
 exports.PowerAccessory = PowerAccessory;

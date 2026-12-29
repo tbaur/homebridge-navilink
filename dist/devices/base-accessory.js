@@ -7,7 +7,7 @@
  *
  * @fileoverview What every accessory in this plugin has in common.
  *
- * Three rules are enforced here rather than trusted to each subclass, because
+ * Four rules are enforced here rather than trusted to each subclass, because
  * each of them is the kind of thing that is obvious in review and forgotten in
  * code.
  *
@@ -29,9 +29,18 @@
  * window a live observation gets. By the plugin's own rule that observation
  * is still current. Writes never use it.
  *
+ * **Never report a write that did not happen.** HAP stores the value it asked
+ * for as soon as a write handler returns, and sends it to every other
+ * controller, over anything the handler pushed meanwhile. Putting the old value
+ * back and returning therefore shows the new one. The only way to say no is to
+ * throw, so every write goes through {@link settle}, which puts the tile back
+ * and then throws. A write is also refused until the appliance has been heard
+ * from ({@link requireLiveState}), because the broker accepts a command for a
+ * gateway that is not there.
+ *
  * **Answer HomeKit inside its budget.** HAP abandons a write after nine
  * seconds and warns at three. A cloud round trip can legitimately take longer
- * than either, so {@link completeWithinBudget} answers on time and lets the
+ * than either, so {@link answerWithinBudget} answers on time and lets the
  * work finish behind it. Without that, a slow cloud turns every setpoint
  * change into an error in the Home app even when it worked.
  *
@@ -54,6 +63,8 @@ class BaseAccessory {
     stopped = false;
     /** Said once rather than on every write, so a scene cannot flood the log. */
     hasExplainedReadOnly = false;
+    /** The same, for a command that a setting forbids. */
+    hasExplainedDecline = false;
     constructor(init) {
         this.host = init.host;
         this.accessory = init.accessory;
@@ -62,13 +73,13 @@ class BaseAccessory {
         this.configureAccessoryInformation(init);
     }
     /** Apply a fresh observation. Called by the platform, never by a subclass. */
-    applyObservation(observation, reason) {
+    applyObservation(observation) {
         if (this.stopped) {
             return;
         }
         this.persistScale(observation.scale);
         try {
-            this.updateFromObservation(observation, reason);
+            this.updateFromObservation(observation);
         }
         catch (error) {
             // A subclass fault must not stop the other accessories being updated
@@ -135,24 +146,62 @@ class BaseAccessory {
     communicationFailure() {
         return new this.host.api.hap.HapStatusError(this.host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
     }
+    /** The HAP error for a command that a setting forbids. */
+    notAllowed() {
+        return new this.host.api.hap.HapStatusError(this.host.api.hap.HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE);
+    }
     /**
-     * Run a write, answering HomeKit within its budget.
+     * The live observation a write needs, or a HAP communication failure.
      *
-     * On time, the caller's promise decides the outcome. Over budget, HomeKit is
-     * told the write succeeded and the work carries on; the next observation is
-     * what corrects the tile if it did not. That is the honest trade: HAP has
-     * already stopped listening by then, so the alternative is not a truthful
-     * error but a `OPERATION_TIMED_OUT` for a command that is still in flight
-     * and will probably land.
+     * Without one the appliance has not been heard from, and the tile reads No
+     * Response. The broker would still accept a command, so sending it would
+     * report success for something that nothing may have received.
      */
-    async completeWithinBudget(label, work) {
-        const started = work();
+    requireLiveState(what) {
+        const observation = this.host.observationFor(this.deviceId);
+        if (observation === undefined) {
+            this.warnWriteFailure(`${what} not sent; no reading from the appliance yet`);
+            throw this.communicationFailure();
+        }
+        return observation;
+    }
+    /**
+     * Run a write to its end, once, and say how it went.
+     *
+     * The returned promise rejects with the HAP error to answer HomeKit with. By
+     * then the failure is in the log and the tile is back where it was, so the
+     * caller has nothing left to do.
+     */
+    async settle(write) {
+        try {
+            await write.send();
+        }
+        catch (error) {
+            write.undo();
+            if (!(error instanceof utils_1.ControlDeclinedError)) {
+                this.warnWriteFailure(`${write.label} failed: ${(0, utils_1.describeError)(error)}`);
+                throw this.communicationFailure();
+            }
+            this.explainDecline(error);
+            if (!write.isAlready) {
+                throw this.notAllowed();
+            }
+        }
+    }
+    /**
+     * Answer HomeKit with a write's outcome, inside its budget.
+     *
+     * Over budget, HomeKit is told the write succeeded and the work carries on.
+     * If it then fails, {@link settle} puts the tile back, and that sticks: HAP
+     * stored the requested value when the handler returned, before the failure.
+     * The alternative is not a truthful error but an `OPERATION_TIMED_OUT` for a
+     * command that is still in flight and will probably land.
+     */
+    async answerWithinBudget(label, settled) {
         // Attached before the race so a later rejection cannot become an unhandled
-        // rejection once the race has moved on without it.
-        started.catch((error) => {
-            this.warnWriteFailure(`${label} failed: ${(0, utils_1.describeError)(error)}`);
-        });
-        const outcome = await (0, utils_1.raceTimeout)(started, settings_1.HOMEKIT_WRITE_BUDGET_MS);
+        // rejection once the race has moved on without it. `settle` has logged it.
+        settled.catch(() => undefined);
+        const outcome = await (0, utils_1.raceTimeout)(settled, settings_1.HOMEKIT_WRITE_BUDGET_MS);
         if (outcome === utils_1.TIMED_OUT) {
             this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${label} still in flight after ${settings_1.HOMEKIT_WRITE_BUDGET_MS}ms`);
         }
@@ -208,12 +257,15 @@ class BaseAccessory {
         this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: ${action}${detail === undefined ? '' : ` ${detail}`}`);
     }
     /**
-     * True when the write must not happen, having said so at most once.
+     * Refuse a write when `options.readOnly` is on, saying so at most once.
      *
-     * Shared so a thermostat, a power switch and recirculation all use the same
-     * line when `options.readOnly` is on.
+     * A write for the state the appliance is already in is let through with
+     * nothing sent, so a scene that includes this tile does not report an error
+     * for a tile it did not need to change.
+     *
+     * @returns true when nothing is to be sent and HomeKit can be told yes.
      */
-    declineIfReadOnly() {
+    isSettledByReadOnly(isAlready) {
         if (!this.host.isReadOnly) {
             return false;
         }
@@ -221,7 +273,20 @@ class BaseAccessory {
             this.hasExplainedReadOnly = true;
             this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: readOnly; write ignored`);
         }
+        if (!isAlready) {
+            throw this.notAllowed();
+        }
         return true;
+    }
+    /** Say why a setting stopped a command: at info once, at debug after that. */
+    explainDecline(error) {
+        const line = `${(0, utils_1.forLog)(this.displayName)}: ${error.message}`;
+        if (this.hasExplainedDecline || this.stopped) {
+            this.host.log.debug(line);
+            return;
+        }
+        this.hasExplainedDecline = true;
+        this.host.log.info(line);
     }
     /** Update Accessory Information once the appliance has named itself. */
     updateIdentity(input) {

@@ -19,7 +19,7 @@
  * error message or it does not reach it at all.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CircuitBreakerError = exports.GatewayNotFoundError = exports.ControlRejectedError = exports.ConnectionError = exports.ProtocolError = exports.AuthenticationError = void 0;
+exports.CircuitBreakerError = exports.GatewayNotFoundError = exports.ControlDeclinedError = exports.ControlRejectedError = exports.ConnectionError = exports.ProtocolError = exports.AuthenticationError = void 0;
 exports.describeError = describeError;
 const redact_1 = require("./redact");
 /** Longest description produced, so a hostile endpoint cannot flood the log. */
@@ -111,8 +111,9 @@ exports.ConnectionError = ConnectionError;
 /**
  * Raised when this plugin refuses a control command before it is sent.
  *
- * Used for the rules the plugin itself enforces: read-only mode, the
- * power-off guard, a session that is not connected, a control lockout.
+ * Used when it cannot be sent as things are: a session that is not connected,
+ * a control lockout, a schedule that could not be read. A rule the user set is
+ * the subclass {@link ControlDeclinedError}.
  * A cloud `controlfail` frame cannot be correlated back to the write that
  * caused it (no command id survives the round trip), so those are logged
  * in the session and never thrown as this error.
@@ -124,6 +125,21 @@ class ControlRejectedError extends Error {
     }
 }
 exports.ControlRejectedError = ControlRejectedError;
+/**
+ * Raised when a setting forbids the command: read-only mode, or the power-off
+ * guard.
+ *
+ * Separate from the rest because it is a decision and not a fault. It is
+ * explained once rather than warned about on every press, and HomeKit is told
+ * the command is not allowed rather than that the appliance did not answer.
+ */
+class ControlDeclinedError extends ControlRejectedError {
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'ControlDeclinedError';
+    }
+}
+exports.ControlDeclinedError = ControlDeclinedError;
 /**
  * The account lists no gateway that any configured appliance belongs to.
  *

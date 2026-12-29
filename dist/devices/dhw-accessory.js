@@ -20,9 +20,10 @@
  * that also stops the central heating. In a house that is empty in February,
  * that is a burst pipe.
  *
- * So by default this tile declines an off. It says why, once, and springs
- * back. Someone who genuinely wants HomeKit to be able to shut the appliance
- * down turns on `options.allowPowerOff`, and at that point off means off.
+ * So by default this tile declines an off. HomeKit is told that it is not
+ * allowed, the tile stays at Heat, and the log says why, once. Someone who
+ * genuinely wants HomeKit to be able to shut the appliance down turns on
+ * `options.allowPowerOff`, and at that point off means off.
  *
  * This is a departure from the usual rule that an accessory does what HomeKit
  * asks. It is made deliberately and in one direction only: the plugin will
@@ -30,12 +31,9 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DomesticHotWaterAccessory = void 0;
-const utils_1 = require("../utils");
 const thermostat_accessory_1 = require("./thermostat-accessory");
 /** Hot water temperature, as a HomeKit thermostat. */
 class DomesticHotWaterAccessory extends thermostat_accessory_1.ThermostatAccessory {
-    /** Said once per session rather than once per press. */
-    hasExplainedPowerGuard = false;
     constructor(init) {
         super(init);
     }
@@ -72,29 +70,10 @@ class DomesticHotWaterAccessory extends thermostat_accessory_1.ThermostatAccesso
         await this.host.control(this.deviceId).setDomesticHotWaterSetpoint(native);
     }
     async sendEnabled(on) {
-        try {
-            await this.host.control(this.deviceId).setPower(on);
-            return true;
-        }
-        catch (error) {
-            if (error instanceof utils_1.ControlRejectedError) {
-                this.explainPowerGuard(error);
-                return false;
-            }
-            this.warnWriteFailure(`power failed: ${(0, utils_1.describeError)(error)}`);
-            return false;
-        }
+        await this.host.control(this.deviceId).setPower(on);
     }
-    optimisticSetpointPatch(native) {
-        return { dhwSetpoint: native };
-    }
-    explainPowerGuard(error) {
-        if (this.hasExplainedPowerGuard || this.isStopped) {
-            this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
-            return;
-        }
-        this.hasExplainedPowerGuard = true;
-        this.host.log.info(`${(0, utils_1.forLog)(this.displayName)}: ${error.message}`);
+    enableLabel(_on) {
+        return 'power';
     }
 }
 exports.DomesticHotWaterAccessory = DomesticHotWaterAccessory;

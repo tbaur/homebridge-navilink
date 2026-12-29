@@ -44,6 +44,7 @@ import {
   isScheduleFamily,
   parseChannelInfo,
   parseChannelStatus,
+  scaleOf,
   unitCountOf,
   WATER_PROBES,
   waterProbeWireValues,
@@ -85,6 +86,7 @@ import {
   CONTROL_INTERVAL_FAIL_CODE,
   CONTROL_LOCKOUT_MS,
   CONTROL_RATE_LIMIT_MS,
+  DESCRIBE_RETRY_SEC,
   FOREIGN_COMMAND_MAX_WAIT_MS,
   FOREIGN_COMMAND_RECHECK_MS,
   FOREIGN_COMMAND_REFRESH_MS,
@@ -337,12 +339,15 @@ export class NaviLinkSession {
 
   private statusTimer: ReturnType<typeof setInterval> | undefined
 
+  /** Asks again for a description that did not arrive. */
+  private describeTimer: ReturnType<typeof setInterval> | undefined
+
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Set when the account was rejected, which stops the loop permanently. */
   private fatal: Error | undefined
 
-  /** True while a poll, not a push or a post-set, is asking for status. */
+  /** True while a poll, not a push, is asking for status. */
   private pollInFlight = false
 
   /** Aborts in-flight REST so shutdown does not wait out a 30s request deadline. */
@@ -447,6 +452,12 @@ export class NaviLinkSession {
   /** Configured gateways already warned about as missing from the account. */
   private readonly warnedMissing = new Set<string>()
 
+  /** Configured appliances (by id) already warned about as not on their gateway. */
+  private readonly warnedMissingChannel = new Set<string>()
+
+  /** Gateways already warned about as not having described themselves. */
+  private readonly warnedUndescribed = new Set<string>()
+
   /** True once a no-matching-gateway failure has been explained at warn. */
   private hasWarnedNoGateway = false
 
@@ -523,26 +534,6 @@ export class NaviLinkSession {
     }
     const maxAgeMs = maxObservationAgeMs(this.options.statusIntervalSec)
     return this.now() - observation.observedAt > maxAgeMs ? undefined : observation
-  }
-
-  /**
-   * Adopt the effect of a write before the appliance confirms it.
-   *
-   * The tile should settle on what was asked for rather than flicking back to
-   * the old value for the second it takes a status frame to arrive. The next
-   * real observation overwrites this wholesale, so a write that silently did
-   * nothing corrects itself rather than sticking.
-   */
-  applyOptimisticWrite(deviceId: string, patch: Partial<ChannelObservation>): void {
-    const existing = this.observations.get(deviceId)
-    if (existing === undefined) {
-      return
-    }
-    // Keep the appliance's observedAt. Refreshing it here would keep a
-    // dead gateway looking current for as long as HomeKit writes keep landing.
-    const merged: ChannelObservation = { ...existing, ...patch, observedAt: existing.observedAt }
-    this.observations.set(deviceId, merged)
-    this.emit(deviceId, merged, 'post-set')
   }
 
   /** Start the session and keep it running until {@link stop}. */
@@ -1077,6 +1068,7 @@ export class NaviLinkSession {
     }
     this.scheduleRefresh(tokens)
     this.scheduleStatusPolling()
+    this.scheduleDescribing()
     for (const gateway of this.gateways.values()) {
       await this.requestChannelInfo(gateway)
     }
@@ -1934,7 +1926,52 @@ export class NaviLinkSession {
     this.statusTimer.unref?.()
   }
 
-  /** Ask every known channel, labelled as a poll so accessories can tell. */
+  /**
+   * Keep asking an appliance what it is until it has said.
+   *
+   * On its own timer rather than from the answer: a gateway that replies
+   * before it has heard from its appliance sends `temperatureType: 0`, and
+   * asking again as soon as that arrives would be a loop at network speed.
+   */
+  private scheduleDescribing(): void {
+    const everySec = Math.min(this.options.statusIntervalSec, DESCRIBE_RETRY_SEC)
+    this.describeTimer = setInterval(() => {
+      for (const [mac, gateway] of this.gateways) {
+        if (this.isDescribed(mac, gateway)) {
+          this.warnedUndescribed.delete(mac)
+          continue
+        }
+        this.warnOncePer(
+          this.warnedUndescribed,
+          mac,
+          `${this.nameFor(mac)}: has not described itself yet; asking again every ${everySec}s`,
+        )
+        this.requestChannelInfo(gateway).catch((error: unknown) => {
+          this.log.debug(`channelinfo request failed: ${describeError(error)}`)
+        })
+      }
+    }, everySec * 1_000)
+    this.describeTimer.unref?.()
+  }
+
+  /**
+   * True when a gateway's description is enough to read its status frames.
+   *
+   * A configured channel that a complete description leaves out is not asked
+   * about again: it is not on that gateway, and the log has said so.
+   */
+  private isDescribed(mac: string, gateway: GatewayState): boolean {
+    if (gateway.infoByChannel.size === 0) {
+      return false
+    }
+    return this.options.devices.every((device) => {
+      const parsed = parseDeviceId(device.id)
+      const info = parsed?.mac === mac ? gateway.infoByChannel.get(parsed.channel) : undefined
+      return info === undefined || scaleOf(info) !== undefined
+    })
+  }
+
+  /** Ask every known channel, labelled as a poll. */
   private async pollAllStatus(): Promise<void> {
     this.pollInFlight = true
     const started = this.now()
@@ -2011,8 +2048,12 @@ export class NaviLinkSession {
       if (parsed === undefined || parsed.mac !== gateway.listed.macAddress) {
         continue
       }
-      if (!gateway.infoByChannel.has(parsed.channel)) {
-        this.log.warn(
+      if (gateway.infoByChannel.has(parsed.channel)) {
+        this.warnedMissingChannel.delete(device.id)
+      } else {
+        this.warnOncePer(
+          this.warnedMissingChannel,
+          device.id,
           `${forLog(device.name)} channel ${parsed.channel}: not on gateway`,
         )
       }
@@ -2067,6 +2108,10 @@ export class NaviLinkSession {
     if (this.statusTimer !== undefined) {
       clearInterval(this.statusTimer)
       this.statusTimer = undefined
+    }
+    if (this.describeTimer !== undefined) {
+      clearInterval(this.describeTimer)
+      this.describeTimer = undefined
     }
     if (this.refreshTimer !== undefined) {
       clearTimeout(this.refreshTimer)

@@ -27,14 +27,15 @@ A checklist of what is built. The plugin aims to cover everything about a Navien
 - ✅ **Credentials are renewed on a clock,** a few minutes before they expire. A planned refresh is not logged as an outage; tiles stay current
 - ✅ **A connected socket is not a live appliance.** Readings carry the time they were taken, and a stale one becomes No Response, with one `not reporting` line and a matching `reporting again`
 - ✅ **State:** No Response until the appliance has actually been read, and not a value it cannot confirm. After a quick restart, the last reading answers until the first live one, so the Home app does not show 32 °F
-- ✅ **Never loses your rooms:** a broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`)
+- ✅ **Never loses your rooms:** a broken config disables the platform without unregistering anything (`platform disabled; cached accessories kept`), and one entry that cannot be read keeps its tiles at No Response instead of removing them
+- ✅ **A command that did not happen says so:** the Home app shows an error for a write that failed, was refused by a setting or could not be sent, and the tile keeps its real state
 - ✅ Control rate-limited per gateway: commands that arrive together are queued a second apart, not sent together. When the cloud answers `failCode 2`, the log is `rate limited` and the plugin pauses, across a credential refresh too
 - ✅ Exponential backoff with jitter on reconnect, above a floor and to a capped ceiling. A session that drops straight after connecting keeps backing off instead of signing in again every second or two. A real drop says so once, then `reconnect in Ns`
 - ✅ REST circuit breaker for sustained cloud outages: fail-fast while open; a single half-open probe after cooldown. Transitions log as `Circuit breaker CLOSED -> OPEN` (warn) and `HALF_OPEN` / `CLOSED` (info). Firmware reads do not trip it.
 - ✅ Accessory identity is `{gateway MAC}:{channel}:{kind}`, never the address or the name, so nothing about your network or your naming can orphan a tile
 - ✅ Cached accessories adopted by identity, never replaced, so rooms, scenes and automations survive
 - ✅ An unusable configuration disables the platform and keeps every accessory registered. Nothing is deleted
-- ✅ Per-appliance validation: one bad entry is skipped with a warning instead of stopping the rest
+- ✅ Per-appliance validation: one bad entry is skipped with a warning instead of stopping the rest, and its tiles are kept
 - ✅ Read-only mode: every accessory reports state, and no control command is ever sent (`readOnly; write ignored`)
 - ✅ Power-off guard, on by default, because a combi's power state governs central heating as well as hot water (`power-off disabled (allowPowerOff is off)`)
 - ✅ Accessory name prefix (`options.accessoryPrefix`): one editable stem for every HomeKit tile, without changing accessory identity

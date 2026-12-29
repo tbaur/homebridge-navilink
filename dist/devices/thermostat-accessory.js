@@ -40,7 +40,8 @@
  * Dragging the dial in the Home app emits a write per step. Each one would be
  * a separate control command at a vendor's cloud, and the appliance would
  * chase every intermediate value on the way to the one the user meant. Writes
- * are therefore coalesced over a short window so the last one wins.
+ * are therefore coalesced over a short window so the last one wins. Every step
+ * in the window is answered with how that last one went.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ThermostatAccessory = void 0;
@@ -55,6 +56,13 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     pendingSetpointCelsius;
     coalesceTimer;
     /**
+     * The write that every step of the current drag is part of.
+     *
+     * `send` ends the coalescing window; `settled` is how the command went, with
+     * the failure already logged and the dial already put back.
+     */
+    setpointWindow;
+    /**
      * Sends started and not yet settled, so a stale frame cannot undo them.
      *
      * A count rather than a flag: a second drag can finish while the first send
@@ -65,11 +73,15 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     /**
      * What HomeKit was last told the target is.
      *
-     * Held so a read during the coalescing window answers with what the user
-     * just chose rather than with the value the appliance still has. Without it
-     * the dial visibly springs back mid-drag.
+     * Held so a read during the coalescing window, and until the appliance
+     * confirms the command, answers with what the user just chose rather than
+     * with the value the appliance still has. Without it the dial visibly
+     * springs back mid-drag. Never written into the observation, so a command
+     * that nothing confirms still shows what the appliance last said.
      */
     optimisticTargetCelsius;
+    /** A setpoint sent and not confirmed yet, in the appliance's native scale. */
+    setpointHold = new press_hold_1.PressHold(() => this.revertTargetTemperature());
     /** The bounds last published, so props are not rewritten on every frame. */
     publishedLimits;
     /**
@@ -110,10 +122,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         this.service
             .getCharacteristic(Characteristic.TargetTemperature)
             .onGet(() => this.readTargetTemperature())
-            // Deliberately not async. The write only schedules the coalesced send,
-            // so it answers HomeKit at once; awaiting the send would spend the
-            // whole write budget on a window that exists precisely to wait.
-            .onSet((value) => this.writeTargetTemperature(value));
+            .onSet(async (value) => this.writeTargetTemperature(value));
         // Display-only in HAP: the Home app converts using the phone's region and
         // ignores this. It is published to match the appliance's own scale so a
         // controller that does honour it agrees with the unit's front panel. A
@@ -126,13 +135,17 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
         this.applyStoredDisplayUnits();
     }
     stop() {
+        super.stop();
         if (this.coalesceTimer !== undefined) {
             clearTimeout(this.coalesceTimer);
             this.coalesceTimer = undefined;
         }
+        // A drag still in its window is not sent. Ending the window lets HomeKit be
+        // told so now, instead of when its budget runs out.
+        this.setpointWindow?.send();
         this.writesInFlight = 0;
         this.modeHold.end();
-        super.stop();
+        this.setpointHold.end();
     }
     /**
      * Forget the setpoint shown optimistically.
@@ -144,6 +157,7 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     noteUnreachable(error) {
         this.optimisticTargetCelsius = undefined;
         this.modeHold.end();
+        this.setpointHold.end();
         super.noteUnreachable(error);
     }
     /** False when this accessory has no hardware behind it. */
@@ -230,107 +244,130 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
     async writeTargetState(value) {
         const { TargetHeatingCoolingState } = this.host.hap.Characteristic;
         const wantOn = value === TargetHeatingCoolingState.HEAT;
-        if (this.declineIfReadOnly()) {
-            this.restoreMode();
+        const observation = this.requireLiveState('mode change');
+        if (!this.isCommandable(observation)) {
+            // The tile reads No Response, so a press answers the same way.
+            throw this.communicationFailure();
+        }
+        const isAlready = this.readMode(observation) === wantOn;
+        if (this.isSettledByReadOnly(isAlready)) {
             return;
         }
-        // A scene that sets a room to a state it is already in re-asserts every
-        // accessory in it, so redundant writes are routine rather than rare. The
-        // cloud refuses control commands that arrive within its own interval, so
-        // sending one anyway can spend the lockout a real command then needs.
-        const observation = this.host.observationFor(this.deviceId);
-        const isOn = observation !== undefined
-            && observation.power
-            && this.readEnabled(observation);
-        if (observation !== undefined && isOn === wantOn) {
-            this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: already ${wantOn ? 'on' : 'off'}; nothing sent`);
-            return;
-        }
+        // Sent even when the appliance looks to be in this mode already. Its first
+        // frame after a command still carries the state from before it, and the wall
+        // panel or the app may have changed it since the last frame, so skipping
+        // would drop the newest thing someone asked for. The control gate spaces
+        // the commands of a scene.
+        //
         // Held from before the command leaves, because the stale frame can
         // arrive while the send is still in flight.
-        this.modeHold.start(wantOn);
-        await this.completeWithinBudget('mode change', async () => {
-            const accepted = await this.sendEnabled(wantOn);
-            if (!accepted) {
-                this.modeHold.end();
-                this.restoreMode();
-                return;
-            }
-            this.logAction(wantOn ? 'HEAT' : 'OFF');
-        });
+        const press = this.modeHold.start(wantOn);
+        const label = this.enableLabel(wantOn);
+        await this.answerWithinBudget(label, this.settle({
+            label,
+            isAlready,
+            send: async () => {
+                await this.sendEnabled(wantOn);
+                this.logAction(wantOn ? 'HEAT' : 'OFF');
+            },
+            undo: () => {
+                if (this.modeHold.isLatest(press)) {
+                    this.modeHold.end();
+                    this.restoreMode();
+                }
+            },
+        }));
     }
-    writeTargetTemperature(value) {
+    async writeTargetTemperature(value) {
         if (typeof value !== 'number') {
             return;
         }
-        if (this.declineIfReadOnly()) {
-            this.revertTargetTemperature();
+        const observation = this.requireLiveState('setpoint');
+        const native = this.nativeSetpointFor(value, observation);
+        if (native === undefined) {
+            this.warnWriteFailure('no limits yet; setpoint not sent');
+            throw this.communicationFailure();
+        }
+        if (this.isSettledByReadOnly(native === this.readSetpoint(observation))) {
             return;
         }
+        // The drag has the dial from here. An earlier command's hold running out
+        // must not put the old setpoint back in the middle of it.
+        this.setpointHold.end();
         // Held so a read during the window answers with what the user chose, and
         // so the timer below has something to send.
         this.optimisticTargetCelsius = value;
         this.pendingSetpointCelsius = value;
+        const window = this.setpointWindow ?? this.openSetpointWindow();
         if (this.coalesceTimer !== undefined) {
             clearTimeout(this.coalesceTimer);
         }
         this.coalesceTimer = setTimeout(() => {
             this.coalesceTimer = undefined;
-            this.flushSetpoint().catch((error) => {
-                // `flushSetpoint` handles its own failures; this is the backstop that
-                // keeps a bug from becoming an unhandled rejection.
-                this.host.log.debug(`${(0, utils_1.forLog)(this.displayName)}: flush failed: ${(0, utils_1.describeError)(error)}`);
-            });
+            window.send();
         }, settings_1.SETPOINT_COALESCE_MS);
         this.coalesceTimer.unref?.();
+        await this.answerWithinBudget('setpoint', window.settled);
     }
-    /**
-     * Send whatever the dial finished on.
-     *
-     * Deliberately not awaited by the HomeKit write: the coalescing window
-     * already exceeds a comfortable share of HAP's budget, so the write answers
-     * immediately and this runs behind it. A failure is logged and the tile is
-     * corrected by the next observation.
-     */
+    /** Start collecting the steps of a drag into one command. */
+    openSetpointWindow() {
+        let send = () => undefined;
+        const closed = new Promise((resolve) => {
+            send = () => {
+                this.setpointWindow = undefined;
+                resolve();
+            };
+        });
+        const settled = this.settle({
+            label: 'setpoint',
+            isAlready: false,
+            send: async () => {
+                await closed;
+                await this.flushSetpoint();
+            },
+            undo: () => {
+                // A newer drag has the dial now; its own outcome settles it.
+                if (!this.isSettling()) {
+                    this.setpointHold.end();
+                    this.revertTargetTemperature();
+                }
+            },
+        });
+        this.setpointWindow = { settled, send };
+        return this.setpointWindow;
+    }
+    /** The appliance's own setpoint for a Celsius value, or undefined without limits. */
+    nativeSetpointFor(celsius, observation) {
+        const limits = this.readLimits(observation);
+        return limits === undefined
+            ? undefined
+            : (0, utils_1.resolveSetpoint)({ celsius, scale: observation.scale, min: limits.min, max: limits.max });
+    }
+    /** Send whatever the dial finished on. Rejects when it was not sent. */
     async flushSetpoint() {
         const celsius = this.pendingSetpointCelsius;
         this.pendingSetpointCelsius = undefined;
-        if (celsius === undefined) {
-            return;
-        }
+        // Read again: the appliance can have gone quiet during the window.
         const observation = this.host.observationFor(this.deviceId);
-        const limits = observation === undefined ? undefined : this.readLimits(observation);
-        if (observation === undefined || limits === undefined) {
-            this.host.log.warn(`${(0, utils_1.forLog)(this.displayName)}: no limits yet; setpoint ignored`);
-            this.optimisticTargetCelsius = undefined;
-            return;
+        const native = celsius === undefined || observation === undefined || this.isStopped
+            ? undefined
+            : this.nativeSetpointFor(celsius, observation);
+        if (native === undefined || observation === undefined) {
+            throw new utils_1.ControlRejectedError('the appliance is not connected');
         }
-        const native = (0, utils_1.resolveSetpoint)({
-            celsius,
-            scale: observation.scale,
-            min: limits.min,
-            max: limits.max,
-        });
         this.writesInFlight += 1;
         try {
             await this.sendSetpoint(native);
-            // The patch below is what the tile shows from here: the session adopts
-            // it and hands it back as a `post-set` observation. The dragged-to
-            // Celsius value has done its job, and keeping it would let it outlive
-            // the appliance answering, or the appliance going away.
-            if (!this.isSettling('post-set')) {
-                this.optimisticTargetCelsius = undefined;
-            }
-            this.host.noteOptimisticWrite(this.deviceId, this.optimisticSetpointPatch(native));
-            this.logAction('SET', (0, utils_1.formatNative)(native, observation.scale));
-        }
-        catch (error) {
-            this.optimisticTargetCelsius = undefined;
-            this.warnWriteFailure(`setpoint failed: ${(0, utils_1.describeError)(error)}`);
-            this.revertTargetTemperature();
         }
         finally {
             this.writesInFlight = Math.max(0, this.writesInFlight - 1);
+        }
+        this.logAction('SET', (0, utils_1.formatNative)(native, observation.scale));
+        if (!this.isSettling()) {
+            // From here the dial shows what the appliance will hold, which is the
+            // nearest step on its own grid to the value it was dragged to.
+            this.optimisticTargetCelsius = (0, utils_1.nativeToCelsius)(native, observation.scale);
+            this.setpointHold.start(native);
         }
     }
     /** Put both mode characteristics back to what the appliance last said. */
@@ -348,7 +385,9 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             ? TargetHeatingCoolingState.HEAT
             : TargetHeatingCoolingState.OFF);
     }
+    /** Put the dial back to what the appliance last said. */
     revertTargetTemperature() {
+        this.optimisticTargetCelsius = undefined;
         const observation = this.host.readableObservationFor(this.deviceId);
         const native = observation === undefined ? undefined : this.readSetpoint(observation);
         if (observation === undefined || native === undefined) {
@@ -363,13 +402,13 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.publish(this.service, this.host.hap.Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(current, observation.scale));
         }
     }
-    updateFromObservation(observation, reason) {
+    updateFromObservation(observation) {
         const { Characteristic } = this.host.hap;
         this.publishLimits(observation);
         const heating = observation.power && this.readEnabled(observation);
         // The mode only: a frame that undoes an Off or Heat press still settling
         // is held back here, while its temperatures and setpoint still apply.
-        if (this.modeHold.accepts(heating, reason)) {
+        if (this.modeHold.accepts(heating)) {
             this.publish(this.service, Characteristic.CurrentHeatingCoolingState, heating
                 ? Characteristic.CurrentHeatingCoolingState.HEAT
                 : Characteristic.CurrentHeatingCoolingState.OFF);
@@ -382,10 +421,9 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             this.publish(this.service, Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(current, observation.scale));
         }
         const setpoint = this.readSetpoint(observation);
-        if (setpoint !== undefined && !this.isSettling(reason)) {
-            // Cleared here rather than on a timer: the appliance has now confirmed
-            // a setpoint, so the optimistic value has served its purpose whether or
-            // not it matches.
+        // A frame from before the command, still carrying the old setpoint, is held
+        // back until the appliance confirms the new one or the hold runs out.
+        if (setpoint !== undefined && !this.isSettling() && this.setpointHold.accepts(setpoint)) {
             this.optimisticTargetCelsius = undefined;
             this.publish(this.service, Characteristic.TargetTemperature, (0, utils_1.nativeToCelsius)(setpoint, observation.scale));
         }
@@ -393,14 +431,9 @@ class ThermostatAccessory extends base_accessory_1.BaseAccessory {
             ? Characteristic.TemperatureDisplayUnits.CELSIUS
             : Characteristic.TemperatureDisplayUnits.FAHRENHEIT);
     }
-    /** True while a write is in flight, so a stale frame cannot undo it. */
-    isSettling(reason) {
-        // A `post-set` frame reports a write this accessory sent, which is still
-        // counted in `writesInFlight` while it reports back. Only a newer write
-        // (another send, or a drag still in its coalescing window) should hold
-        // the dial where the user left it.
-        const inFlight = reason === 'post-set' ? this.writesInFlight - 1 : this.writesInFlight;
-        return inFlight > 0
+    /** True while a setpoint is being dragged or sent, so a stale frame cannot undo it. */
+    isSettling() {
+        return this.writesInFlight > 0
             || this.pendingSetpointCelsius !== undefined
             || this.coalesceTimer !== undefined;
     }

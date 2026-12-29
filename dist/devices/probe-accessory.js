@@ -89,7 +89,7 @@ class ProbeAccessory extends base_accessory_1.BaseAccessory {
             this.publish(this.service, this.host.hap.Characteristic.CurrentTemperature, (0, utils_1.nativeToCelsius)(value, observation.scale));
         }
     }
-    updateFromObservation(observation, _reason) {
+    updateFromObservation(observation) {
         const { Characteristic } = this.host.hap;
         const value = observation[FIELD_BY_KIND[this.kind]];
         const native = typeof value === 'number' ? value : undefined;

@@ -20,7 +20,6 @@ import type {
   AccessoryContext,
   ChannelObservation,
   PluginLogger,
-  RefreshReason,
 } from '../../src/types'
 import { bindAccessoryContext } from '../../src/utils/context'
 
@@ -70,12 +69,20 @@ export class FakeCharacteristic {
     return this.getHandler()
   }
 
-  /** Invoke the write handler the way HomeKit would. */
+  /**
+   * Invoke the write handler the way HomeKit would.
+   *
+   * HAP-NodeJS stores the requested value once the handler returns, over
+   * anything the handler pushed meanwhile, and sends it to the other
+   * controllers. It keeps the old value only when the handler throws. A
+   * handler that puts a value back and then returns has put nothing back.
+   */
   async write(value: unknown): Promise<void> {
     if (this.setHandler === undefined) {
       throw new Error(`${this.name} has no write handler`)
     }
     await this.setHandler(value)
+    this.updates.push(value)
   }
 }
 
@@ -195,6 +202,9 @@ export const characteristics = {
 /** The HAP status code that makes the Home app show No Response. */
 export const SERVICE_COMMUNICATION_FAILURE = -70402
 
+/** The HAP status code for a write that a setting forbids. */
+export const NOT_ALLOWED_IN_CURRENT_STATE = -70412
+
 export function fakeHap(): HAP {
   const services: Record<string, unknown> = {}
   for (const name of SERVICE_NAMES) {
@@ -204,7 +214,7 @@ export function fakeHap(): HAP {
     Service: services,
     Characteristic: characteristics,
     HapStatusError: FakeHapStatusError,
-    HAPStatus: { SERVICE_COMMUNICATION_FAILURE },
+    HAPStatus: { SERVICE_COMMUNICATION_FAILURE, NOT_ALLOWED_IN_CURRENT_STATE },
     uuid: { generate: (seed: string) => `uuid:${seed}` },
   } as unknown as HAP
 }
@@ -284,8 +294,6 @@ export interface Harness {
   context: AccessoryContext
   log: PluginLogger & { calls: string[] }
   control: ControlCalls
-  /** Patches the accessory applied optimistically, in order. */
-  optimistic: Partial<ChannelObservation>[]
   /** Set the observation the host reports for this device. */
   setObservation(next: ChannelObservation | undefined): void
   /** Make the next control call of any kind reject. */
@@ -296,16 +304,6 @@ export interface Harness {
    */
   holdNextControl(): (error?: Error) => void
   service(name: string): FakeService
-  /**
-   * Hand optimistic writes back to an accessory as `post-set` observations.
-   *
-   * What the platform does: the session adopts the patch and emits it, and
-   * the platform applies it to every accessory on that device. Without this
-   * the harness skips the step where an optimistic value is cleared, which is
-   * where a thermostat once kept showing a setpoint after the appliance had
-   * gone away.
-   */
-  loopback(target: { applyObservation(observation: ChannelObservation, reason: RefreshReason): void }): void
 }
 
 const DEVICE_ID = 'a1b2c3d4e5f6:1'
@@ -338,11 +336,9 @@ export function harness(overrides: {
     recirculation: [],
     recirculationSchedule: [],
   }
-  const optimistic: Partial<ChannelObservation>[] = []
   let observation = overrides.observation
   let nextFailure: Error | undefined
   let nextHold: Promise<void> | undefined
-  let postSetTarget: Parameters<Harness['loopback']>[0] | undefined
 
   /** Record a call, or reject with the failure a test armed. */
   const record = <T>(bucket: T[], value: T): Promise<void> => {
@@ -379,13 +375,6 @@ export function harness(overrides: {
     observationFor: () => observation,
     readableObservationFor: () => observation,
     control: () => intent,
-    noteOptimisticWrite: (_deviceId, patch) => {
-      optimistic.push(patch)
-      if (observation !== undefined) {
-        observation = { ...observation, ...patch }
-        postSetTarget?.applyObservation(observation, 'post-set')
-      }
-    },
   }
 
   return {
@@ -394,7 +383,6 @@ export function harness(overrides: {
     context,
     log,
     control,
-    optimistic,
     setObservation: (next) => {
       observation = next
     },
@@ -414,9 +402,6 @@ export function harness(overrides: {
         throw new Error(`no ${name} service was created`)
       }
       return found
-    },
-    loopback: (target) => {
-      postSetTarget = target
     },
   }
 }

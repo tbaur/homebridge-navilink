@@ -28,8 +28,8 @@
  * reason to hesitate over it.
  */
 
-import type { ChannelObservation, RefreshReason } from '../types'
-import { ControlRejectedError, describeError, forLog } from '../utils'
+import type { ChannelObservation } from '../types'
+import { ControlRejectedError, forLog } from '../utils'
 import { ThermostatAccessory, type SetpointLimits } from './thermostat-accessory'
 
 /** Space-heating flow temperature, as a HomeKit thermostat. */
@@ -51,17 +51,14 @@ export class SpaceHeatingAccessory extends ThermostatAccessory {
    * accessory is registered, so it can be configured on hardware that cannot
    * do it.
    */
-  protected override updateFromObservation(
-    observation: ChannelObservation,
-    reason: RefreshReason,
-  ): void {
+  protected override updateFromObservation(observation: ChannelObservation): void {
     if (!observation.heatingSupported) {
       // The read handlers refuse while there is no loop, so the tile is No
       // Response; publishing a placeholder setpoint here would undo that.
       this.warnNoLoop()
       return
     }
-    super.updateFromObservation(observation, reason)
+    super.updateFromObservation(observation)
   }
 
   private warnNoLoop(): void {
@@ -100,18 +97,13 @@ export class SpaceHeatingAccessory extends ThermostatAccessory {
     await this.host.control(this.deviceId).setHeatingSetpoint(native)
   }
 
-  protected override async sendEnabled(on: boolean): Promise<boolean> {
-    if (!this.hasHeatingLoop()) {
-      this.warnNoLoop()
-      return false
-    }
-    try {
-      await this.host.control(this.deviceId).setHeating(on)
-      return true
-    } catch (error) {
-      this.warnWriteFailure(`heating ${on ? 'on' : 'off'} failed: ${describeError(error)}`)
-      return false
-    }
+  protected override async sendEnabled(on: boolean): Promise<void> {
+    this.requireHeatingLoop()
+    await this.host.control(this.deviceId).setHeating(on)
+  }
+
+  protected override enableLabel(on: boolean): string {
+    return `heating ${on ? 'on' : 'off'}`
   }
 
   /**
@@ -131,9 +123,5 @@ export class SpaceHeatingAccessory extends ThermostatAccessory {
       this.warnNoLoop()
       throw new ControlRejectedError('no heating loop')
     }
-  }
-
-  protected override optimisticSetpointPatch(native: number): Partial<ChannelObservation> {
-    return { heatSetpoint: native }
   }
 }

@@ -36,7 +36,7 @@
  * the case it says so once and reports No Response from then on. Silently
  * accepting presses that do nothing would be worse.
  */
-import type { ChannelObservation, RefreshReason } from '../types';
+import type { ChannelObservation } from '../types';
 import { BaseAccessory } from './base-accessory';
 import type { AccessoryInit } from './host';
 /** Hot water recirculation, as a HomeKit switch. */
@@ -50,7 +50,7 @@ export declare class RecirculationAccessory extends BaseAccessory {
     constructor(init: AccessoryInit);
     private readOn;
     private writeOn;
-    protected updateFromObservation(observation: ChannelObservation, reason: RefreshReason): void;
+    protected updateFromObservation(observation: ChannelObservation): void;
     stop(): void;
     /** Fitted state from a live frame, or from the last observation if none yet. */
     private equippedState;
