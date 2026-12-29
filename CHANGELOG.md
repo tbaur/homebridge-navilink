@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.2](https://github.com/tbaur/homebridge-navilink/compare/v1.3.1...v1.3.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* keep asking an appliance what it is until it answers ([2cecd04](https://github.com/tbaur/homebridge-navilink/commit/2cecd04a0c91d9eb6d3e59ce2a7744e597425470))
+* keep tiles when one device entry cannot be read ([2cecd04](https://github.com/tbaur/homebridge-navilink/commit/2cecd04a0c91d9eb6d3e59ce2a7744e597425470))
+* mask the gateway address in two configuration warnings ([2cecd04](https://github.com/tbaur/homebridge-navilink/commit/2cecd04a0c91d9eb6d3e59ce2a7744e597425470))
+* show an error in the Home app when a command fails or is refused ([#97](https://github.com/tbaur/homebridge-navilink/issues/97)) ([2cecd04](https://github.com/tbaur/homebridge-navilink/commit/2cecd04a0c91d9eb6d3e59ce2a7744e597425470))
+
 ## [1.3.1](https://github.com/tbaur/homebridge-navilink/compare/v1.3.0...v1.3.1) (2026-12-20)
 
 
