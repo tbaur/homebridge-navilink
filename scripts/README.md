@@ -1,20 +1,20 @@
 # Maintenance scripts
 
-Tools for the things CI cannot do: talk to a real NaviLink account and real hardware. They are not part of the published package (`files` in `package.json` excludes this directory) and they are not part of the test suite.
+CI can't talk to a real NaviLink account or to real hardware, so that's what these scripts are for. They aren't in the published package (`files` in `package.json` leaves this directory out), and they aren't part of the test suite.
 
-Everything here loads the compiled plugin from `dist/`, so a result says something about the code that actually ships. It is not a reimplementation of the protocol. Run `npm run build` first.
+`smoke.js` and `capture-fixture.js` use the compiled plugin in `dist/`, not their own version of the protocol, so what you see is what the published code really does. Run `npm run build` first.
 
-No script has a built-in account. Credentials come from `NAVILINK_EMAIL` and `NAVILINK_PASSWORD`, or from a prompt that does not echo. **No script takes a password as a command-line argument**, because that puts it in your shell history and, on most systems, in the process list for any other user on the machine.
+No script has an account built in. The email and password come from `NAVILINK_EMAIL` and `NAVILINK_PASSWORD`, or the script asks you for them and doesn't show the password while you type. **No script takes a password as a command-line argument**, because it would end up in your shell history and, on most systems, in the process list, where any other user on the machine can see it.
 
-| Script | Writes to the appliance? | What it is for |
+| Script | Writes to the appliance? | What it's for |
 | --- | --- | --- |
-| `smoke.js` | No | End-to-end check before a release: sign-in, MQTT handshake, identity uniqueness, a redacted `channelinfo` / `channelstatus` pair |
-| `capture-fixture.js` | No | Record raw `channelinfo` and `channelstatus` frames, or print a redacted pair for a bug report |
-| `pseudonymise.js` | No | Rewrite a capture's real values, then prove none survived |
+| `smoke.js` | No | A check of the whole path before a release: sign-in, MQTT handshake, unique identities, a redacted `channelinfo` / `channelstatus` pair |
+| `capture-fixture.js` | No | Records raw `channelinfo` and `channelstatus` frames, or prints a redacted pair for a bug report |
+| `pseudonymise.js` | No | Replaces the real values in a capture, then checks that none of them is left |
 
-Neither network script publishes to the control topic, so neither can change a setpoint, a power state or recirculation. `pseudonymise.js` never talks to the cloud. To capture a particular state, set it in the NaviLink app first.
+The two scripts that use the network never publish to the control topic, so they can't change a setpoint, the power or recirculation. `pseudonymise.js` never talks to the cloud. If you want to capture a particular state, set it in the NaviLink app first.
 
-There is deliberately no script that sends a control command. The appliance heats a house and burns gas. A tool whose only purpose is to poke it from a terminal is not worth the accident it eventually causes. Use the Home app, and read the result here.
+There's no script that sends a control command, and that's on purpose. The appliance heats a house and burns gas. A tool that only exists to send it commands from a terminal would cause an accident sooner or later, and it isn't worth that. Use the Home app to change something, and read the result here.
 
 ## Before a release
 
@@ -24,7 +24,7 @@ node scripts/smoke.js
 node scripts/pseudonymise.js --in tests/fixtures --check
 ```
 
-`smoke.js` confirms the whole path still works end to end against a live account: sign-in, the AWS credential exchange, the MQTT handshake, identity uniqueness, and both read commands. `pseudonymise.js --check` confirms nothing identifying has crept into the committed fixtures.
+`smoke.js` checks that the whole path still works with a live account: sign-in, the AWS credential exchange, the MQTT handshake, unique identities, and both read commands. `pseudonymise.js --check` lists every MAC address, email address, JWT and AWS key in the committed fixtures. It doesn't fail when it finds one, so read the list and make sure that none of them is real.
 
 ## Reporting a bug
 
@@ -32,9 +32,9 @@ node scripts/pseudonymise.js --in tests/fixtures --check
 node scripts/capture-fixture.js --redact
 ```
 
-Prints both frames with the account, the tokens and the MAC addresses removed, and nothing else touched. That last part is the point: the field that explains a problem is usually one nobody thought to copy by hand, so paste the whole thing, not a subset.
+This prints both frames. Passwords and tokens are removed, each MAC address is cut to its last four characters, and nothing else is changed. That last part matters: the field that explains a problem is usually one that nobody thought to copy by hand. So paste all of it, not only a part.
 
-Read it before you paste it. The redaction is good and it is not a promise.
+Read it before you paste it. The redaction is good, but it's not a guarantee.
 
 ## Capturing a fixture
 
@@ -44,11 +44,11 @@ node scripts/capture-fixture.js --label recirculating
 node scripts/pseudonymise.js --map ~/navilink.map.json
 ```
 
-Captures land in `tests/fixtures/raw/`, which is git-ignored, because an unredacted frame carries your gateway's MAC address and your account's sequence numbers. Only pseudonymised files belong in `tests/fixtures/`.
+Captures go to `tests/fixtures/raw/`. Git ignores that directory, because an unredacted frame has your gateway's MAC address and your account's sequence numbers in it. Only pseudonymised files belong in `tests/fixtures/`.
 
 ### The substitution map
 
-A JSON file of *your* real values, so it must never be committed. Keep it outside the repository, or name it `*.map.json` here, which is git-ignored.
+This is a JSON file with *your* real values in it, so you must never commit it. Keep it outside the repository, or name it `*.map.json` here, which git ignores.
 
 ```json
 {
@@ -64,17 +64,17 @@ A JSON file of *your* real values, so it must never be committed. Keep it outsid
 }
 ```
 
-Left-hand values are literal strings from your own capture; the placeholders above are only there because this file is published and your values must not be.
+The values on the left are the exact strings from your own capture. The example only has placeholders there because this file is public, and your values must not be.
 
-Substitutions are applied longest-first, so no replacement can be a prefix of another, and each is applied in both upper and lower case. That is not tidiness. The REST device list spells a MAC in upper case and the MQTT topics spell the same MAC in lower case, so a map that names only one of them leaves the other in the file.
+The script replaces the longest values first, so a short value can't replace a part of a longer one. It looks for each value in both upper and lower case, and there's a good reason for that. The REST device list writes a MAC in upper case, and the MQTT topics write the same MAC in lower case. If the script only looked for one of them, the other would stay in the file.
 
-Replace like with like. A MAC for a MAC, a six-digit sequence for a six-digit sequence. That keeps the shapes the parser is tested against realistic.
+Replace each value with one of the same kind: a MAC with a MAC, a six-digit sequence number with a six-digit sequence number. That way the parser is still tested against realistic values.
 
 ### Read the audit
 
-Afterwards the script lists every MAC, email address, JWT and AWS key still present in the output, and fails if a mapped value survived. Only you can tell whether a remaining value is fictional, so read that list. Do not trust the exit code on its own.
+At the end, the script lists every MAC, email address, JWT and AWS key that's still in the output. It fails if one of the values in your map is still there. Only you can tell whether the other values on the list are made up, so read the list. Don't rely on the exit code alone.
 
-The audit reads the *output*, not the list of fields it was told about. That difference matters. A NaviLink frame carries the gateway MAC twice in two spellings: once in `response.macAddress`, and again inside `clientID` and both topic strings. A rewrite driven by field names alone misses the second. `tests/unit/fixtures.test.ts` fails the build if a MAC that is not the documented example appears anywhere in `tests/fixtures/`.
+The script checks the *output*. It doesn't go by the list of fields it was told about, and that difference matters. A NaviLink frame has the gateway MAC in it twice, in two spellings: once in `response.macAddress`, and again inside `clientID` and both topic strings. If you only replace it by field name, you miss the second one. `tests/unit/fixtures.test.ts` fails the build if there's a MAC anywhere in `tests/fixtures/` that isn't the documented example.
 
 ```bash
 # Audit what is already committed, without rewriting anything:
@@ -83,4 +83,4 @@ node scripts/pseudonymise.js --in tests/fixtures --check
 
 ## Note on output
 
-`smoke.js` prints masked MACs. `capture-fixture.js` prints live addresses unless you pass `--redact`. Either way the output describes your home and your account: read it before attaching it to a public issue.
+`smoke.js` prints the names of your appliances and masked MACs. `capture-fixture.js` writes files with the real addresses in them, unless you use `--redact`. Either way, the output describes your home and your account, so read it before you attach it to a public issue.
