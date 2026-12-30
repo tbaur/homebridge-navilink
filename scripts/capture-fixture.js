@@ -14,9 +14,10 @@
  *
  * Two modes, and the difference matters.
  *
- * `--redact` prints to the terminal with the account, the tokens and the MAC
- * addresses removed. That is the one to use for a bug report, and it is what
- * the issue template asks for.
+ * `--redact` prints to the terminal without passwords and tokens, and with MAC
+ * addresses cut to four characters. Account sequence numbers and the time of the
+ * capture stay in. That is the one to use for a bug report, and it is what the
+ * issue template asks for.
  *
  * Without it, complete frames are written to `tests/fixtures/raw/`, which is
  * git-ignored, because an unredacted frame carries your gateway's MAC
@@ -73,7 +74,9 @@ async function main() {
 
   if (redact) {
     console.log('\n=== redacted frames ===')
-    console.log('Safe to paste into a bug report. Read it before you do, all the same.\n')
+    console.log('Passwords and tokens are removed, and MAC addresses are cut to four characters.')
+    console.log("Your account's sequence numbers and the time of the capture can still be in here.")
+    console.log("Read it before you paste it, and take out anything you don't want to be public.\n")
     for (const entry of frames) {
       console.log(`--- ${entry.kind} (channel ${entry.channelNumber}) ---`)
       console.log(JSON.stringify(entry.frame, null, 2))
