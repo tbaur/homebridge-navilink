@@ -6,7 +6,6 @@
 [![Node.js](https://img.shields.io/badge/node-22%20%7C%7C%2024%20%7C%7C%2026-green)](https://nodejs.org)
 [![certified-by-homebridge](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/homebridge/plugins/latest/assets/badges/homebridge-navilink.json&style=flat)](https://github.com/homebridge/plugins/wiki/Certified-by-Homebridge)
 [![Homebridge](https://img.shields.io/badge/homebridge-2.x-purple)](https://homebridge.io)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 **Navien combi boilers and water heaters in Apple HomeKit.** You get thermostats for hot water and space heating, recirculation, faults and temperature sensors. Changes show up as they happen, instead of at the next poll. Tested with an NCB-240E (firmware 4352).
 
