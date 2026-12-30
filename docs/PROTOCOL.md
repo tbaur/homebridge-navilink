@@ -40,7 +40,7 @@ A real account got this answer for a mistyped password, and the same address sig
 
 Retrying doesn't mean sending requests without a break. A circuit breaker protects the sign-in and the device list. After five connection or protocol failures in a minute, it opens (`Circuit breaker CLOSED -> OPEN`). Later calls then fail right away until a cooldown is over, and after that a single request tests the cloud. A rejected password doesn't open the breaker.
 
-Reading the firmware (`device/info`) isn't behind the breaker either. That read is optional and the session ignores its failures, so an unreliable info endpoint must not open the breaker when MQTT is already connected.
+Reading the firmware (`device/info`) isn't behind the breaker either. That read is optional and the session ignores its failures, so an unreliable info endpoint must not open the breaker.
 
 ### There is no usable token refresh
 
@@ -279,7 +279,7 @@ The plugin publishes commands to `cmd/{deviceType}/navilink-{mac}/control`. It s
 | Weekly schedule and its enable flag | `0x02000006` (33554438) | none | none; see below |
 | Recirculation setpoint | `0x02000007` (33554439) | `recirculation` | `[value]` (not implemented) |
 
-The high byte is the kind of command: `0x01` reads and `0x02` writes. The low byte is a number from a list that's older than MQTT. The TCP version before it had the same operations, numbered 1 to 7 in the same order.
+The high byte is the kind of command: `0x01` reads and `0x02` writes. The low byte is the number of the operation. Navien's older TCP version, from before MQTT, numbered the same operations 1 to 7 in the same order.
 
 ### The mode string is not derivable from the command
 

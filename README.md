@@ -89,7 +89,7 @@ The plugin is made for any Navien appliance that the NaviLink app controls. It's
 3. **The heating thermostat says it has no loop.** Your appliance reports no space-heating circuit
 4. **You can't choose the recirculation switch.** The appliance reports no HotButton recirculation. Either it has no pump, or recirculation is set to something other than HotButton on the heater
 5. **`rate limited`.** The cloud limits how fast you can send commands. The plugin pauses for a short time. After that, press again
-6. **`Circuit breaker CLOSED -> OPEN`.** The plugin couldn't use the NaviLink cloud several times in a short time, so it has paused signing in. The tiles stay at No Response until the cloud is back
+6. **`Circuit breaker CLOSED -> OPEN`.** The NaviLink cloud failed several times within a minute, so the plugin has paused signing in. The tiles stay at No Response until the cloud is back
 7. **`Boiler: not reporting`.** The cloud is up, but that appliance has stopped answering. Check the gateway in the NaviLink app. The tiles come back by themselves, and the log says `reporting again`
 8. **`Boiler: has not described itself yet`.** You often see this after a power cut, when Homebridge is back before the appliance. The plugin keeps asking, so you don't have to do anything unless it lasts
 
@@ -97,7 +97,7 @@ The [full troubleshooting list](docs/README-DETAILED.md#troubleshooting) has mor
 
 ## Security
 
-This plugin needs your NaviLink password. It stores the password in the Homebridge configuration file, in plain text, as Homebridge does for every plugin, and sends it to Navien to sign in. It never writes the password to the Homebridge log or to an accessory's cache, and it removes it from anything it prints. [SECURITY.md](SECURITY.md) has the details, including what a capture contains and why the fixtures in this repository are pseudonymised.
+This plugin needs your NaviLink password. It stores the password in the Homebridge configuration file, in plain text, as Homebridge does for every plugin, and sends it to Navien to sign in. It never writes the password to the Homebridge log or to an accessory's cache, and it removes passwords and tokens from anything it prints. [SECURITY.md](SECURITY.md) has the details, including what a capture contains and why the fixtures in this repository are pseudonymised.
 
 ## Requirements
 

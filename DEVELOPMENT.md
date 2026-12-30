@@ -19,7 +19,7 @@ flowchart LR
 - `src/api/` is everything that talks to the cloud.
 - `src/devices/` is everything that talks to HomeKit.
 - `src/platform.ts` connects the two.
-- `src/session.ts` handles everything between the plugin and the cloud. It uses two helpers. `src/control-gate.ts` keeps commands to a gateway apart, and stops them for a while after the cloud has refused one for coming too soon. `src/api/iot-connection.ts` tries the second signature if the first one fails, and discovery uses it too.
+- `src/session.ts` handles everything between the plugin and the cloud. It uses two helpers. `src/control-gate.ts` leaves a gap between two commands to the same gateway, and stops sending for a while after the cloud has refused one for coming too soon. `src/api/iot-connection.ts` tries the second signature if the first one fails, and discovery uses it too.
 - `src/diagnostics/` is the optional health line.
 
 Facts about the protocol are in [docs/PROTOCOL.md](docs/PROTOCOL.md), not here.

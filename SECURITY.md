@@ -27,9 +27,9 @@ If you can't accept those, this plugin isn't for you, and that's a reasonable de
 
 - **The password stays in one place.** The plugin reads it from the configuration, uses it to sign in, and keeps it only in memory. It never writes the password to a log or an accessory's cache, never sends it anywhere except to Navien's sign-in endpoint over HTTPS, and never passes it to a script as a command-line argument.
 - **Secrets are removed by name and by shape.** `src/utils/redact.ts` removes the values of known credential fields (`password`, `accessToken`, `secretKey`, the signed-URL parameters and so on) wherever the field name is still there. It also removes JWTs and AWS key ids by their *form*, wherever they appear. The list of fields catches a secret no matter what its value looks like. The shapes catch a token in a response that nobody expected. The settings page's server runs the same function a second time on every log line and error message that it gives to the browser.
-- **Names and addresses are masked in the log.** A Homebridge log often gets pasted into an issue, so the plugin keeps what identifies you out of it where it can.
+- **Names and addresses are masked in the log.** A Homebridge log often gets pasted into an issue, so the plugin keeps what identifies you out of it where it can. If you paste a log, paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts.
   - Your account address is only logged at debug level, and it looks like `s…e@example.com`.
-  - Lines about an appliance use the name you configured. If there's no name, you see the last four characters of the gateway MAC instead, as `gateway …E5F6`. Both the name and those four characters identify you, so read a log before you paste it.
+  - Lines about an appliance use the name you configured. If there's no name, you see the last four characters of the gateway MAC instead, as `gateway …E5F6`. Both the name and those four characters identify you, so read a log before you paste it, and take out anything private.
   - Warnings from discovery use the masked MAC too. The name that the cloud has for an appliance is often a room, so it stays on the settings page and out of the log.
   - If a configured name contains the gateway's own MAC (an earlier settings page could write one), the plugin masks it to `gateway …E5F6` before it reaches a tile or the log. The settings page no longer uses the id when you leave the name blank.
   - `options.accessoryPrefix` is often the name of a room. The structured diagnostics never contain it, only whether it's set.
@@ -58,7 +58,7 @@ A raw frame from the NaviLink cloud has your gateway's MAC address and your acco
 - Raw captures go to `tests/fixtures/raw/`, which git ignores.
 - `scripts/pseudonymise.js` replaces the values that you list, and then checks its own output. It shows you every MAC address, email address, JWT and AWS key that's still there, in whatever field. It doesn't rely on a list of field names, because a MAC appears twice in these frames, in two spellings, and a rewrite that goes by field name misses the second one.
 - `tests/unit/fixtures.test.ts` fails the build if there's a MAC, email address, JWT or AWS key in `tests/fixtures/` that isn't the documented example.
-- For a bug report, paste the output of `scripts/capture-fixture.js --redact`, never a raw capture. Read it before you paste it. The redaction is good, but it's not a guarantee.
+- For a bug report, paste the output of `scripts/capture-fixture.js --redact`, never a raw capture. The script removes passwords and tokens, and cuts each gateway's MAC address to its last four characters. It doesn't take out your account's sequence numbers or the time of the capture. Read it before you paste it. The redaction is good, but it's not a guarantee.
 
 ## Best Practices for Users
 

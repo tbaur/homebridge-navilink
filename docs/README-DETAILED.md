@@ -46,7 +46,7 @@ For other families, the plugin uses the same table as the NaviLink app. We expec
 | **NFB, NFC** | Boilers with hot water and space heating |
 | **NVW** | Water heater with a tank |
 
-If yours isn't listed, it'll most likely work. Either way, please open an issue with the output of `node scripts/capture-fixture.js --redact`, so that we can add it to the table.
+If yours isn't listed, it'll most likely work. Either way, please open an issue with the output of `node scripts/capture-fixture.js --redact`, so that we can add it to the table. Read the output before you post it. [Reporting a bug](../scripts/README.md#reporting-a-bug) says what's still in it.
 
 ## Accessories in detail
 
@@ -72,7 +72,7 @@ If you drag the slider, the plugin waits a moment and sends one command with the
 
 A HomeKit thermostat for the **space-heating flow temperature**. It can only heat. This is the temperature of the boiler's water, not a room thermostat.
 
-It sets the temperature of the water that goes to your radiators or underfloor loop. Your existing room thermostat still decides *when* the house needs heat. If you raise it, the house warms up faster and it costs more. If you want to save energy, lowering it is usually the way to do it.
+It sets the temperature of the water that goes to your radiators or underfloor loop. Your existing room thermostat still decides *when* the house needs heat. If you raise the flow temperature, the house warms up faster and heating costs more. If you want to save energy, lowering the flow temperature is usually the way to do it.
 
 - **Target temperature** is the flow setpoint, kept between `setupHeatTempMin` and `setupHeatTempMax`
 - **Current temperature** is the supply temperature
@@ -84,7 +84,7 @@ This accessory is off by default. If the appliance has no heating loop, the acce
 
 This switch shows and changes the power of the appliance itself.
 
-You can always switch it **on**. The plugin refuses to switch it **off** unless `options.allowPowerOff` is on. The Home app then says that it didn't work, and the first time, the log says `power-off disabled (allowPowerOff is off)`.
+You can switch it **on**. The plugin refuses to switch it **off** unless `options.allowPowerOff` is on. The Home app then says that it didn't work, and the first time, the log says `power-off disabled (allowPowerOff is off)`.
 
 There's a good reason for that guard. If you tell Siri to "turn off the water heater", or a scene turns everything off, it would stop central heating in a house that may be empty and freezing.
 
@@ -154,7 +154,7 @@ If a reading is exactly 0 °C (32 °F), the plugin treats it as no reading, beca
 
 Once you've signed in, the settings page doesn't offer the heating pair on a water heater (NPE, NPE2, NPN, NVW and their cascades). A water heater has no heating loop, and the values that it sends in those fields are placeholders. The plugin ignores them even if you turn the pair on by hand. Both sensors then show No Response, and the log says `no heating loop on a water heater`. On a boiler or combi, the flow and return pair is really useful, because the difference between the two shows how much heat the system is delivering.
 
-Before version 1.2.0, a single option called `temperatureSensors` turned on all four. If your configuration still has it, you keep all four sensors, except for a pair that has its own key. The next time you open the settings page and press Save, it replaces the old option with `dhwSensors` and `heatingSensors`.
+Before version 1.2.0, a single option called `temperatureSensors` turned on all four. If your configuration still has it, you keep all four sensors. If a pair also has its own key, that key decides for the pair. The next time you open the settings page and press Save, the page replaces the old option with `dhwSensors` and `heatingSensors`.
 
 ### Outdoor sensor (`outdoorSensor`)
 
@@ -190,7 +190,7 @@ Writes never use the saved reading. If you change a setpoint or a switch, the pl
 
 **The wait between reconnects grows, and it's partly random.** The plugin uses exponential backoff with full jitter, between one second and five minutes. That way, when an outage in a whole region ends, not everybody reconnects at the same moment. The wait only starts from the beginning again after a session that stayed up for a minute. So if a broker accepts the connection and then drops it at once, the gaps get longer and longer, and the plugin doesn't sign in every second or two. When a connection really drops, the log shows the close, then `reconnect in Ns`, and then `Publish-subscribe (mqtt) recovered` when the session is up again.
 
-**If a configured gateway isn't on the account, that's a problem with the configuration.** The log says `session failed: the account has no gateway matching any configured device; check each appliance id in the settings` once. The plugin keeps trying, in case the cloud just left something out of its list for a short time, but the wait grows up to half an hour, not five minutes.
+**If none of the configured gateways is on the account, that's usually a problem with the configuration.** The log says `session failed: the account has no gateway matching any configured device; check each appliance id in the settings` once. The plugin keeps trying, in case the cloud just left something out of its list for a short time, but the wait grows up to half an hour, not five minutes.
 
 **During a REST outage, sign-in fails right away.** After five connection or protocol failures in a minute, the REST circuit breaker opens (`Circuit breaker CLOSED -> OPEN` at warn). The plugin doesn't try to sign in again until a cooldown is over, and then it sends a single test request. If the cloud answers, the log shows `HALF_OPEN` and `CLOSED` at info. A rejected password doesn't open the breaker, and neither does a failed firmware read. MQTT isn't part of this. It has its own reconnect loop.
 
@@ -278,7 +278,7 @@ An accessory's identity is `{gateway MAC}:{channel}:{kind}`. The plugin makes th
 
 Your account, your network and your names aren't part of it, and that's on purpose. You can rename an appliance, change `options.accessoryPrefix`, move house, change your router or pair the gateway again, and your tiles stay in their rooms, scenes and automations.
 
-**If you change `id` by hand, you lose all of that.** HomeKit thinks the result is new hardware, in no room and no automation. The settings page writes `id` for you, so you never have to edit it.
+**If you change `id` by hand, your tiles lose their rooms, scenes and automations.** HomeKit thinks the result is new hardware, in no room and no automation. The settings page writes `id` for you, so you never have to edit it.
 
 The serial numbers in the Home app are random values, not the gateway MAC. The Home app shows them, so they end up in screenshots and bug reports.
 
@@ -331,7 +331,7 @@ Publish-subscribe (mqtt) up
 Publish-subscribe (mqtt) recovered
 ```
 
-While an outage lasts, the plugin repeats the first warning at most once an hour, and logs it at debug level in between. Each new attempt that fails still logs `session failed: …` and `reconnect in Ns`.
+While an outage lasts, the plugin repeats the first warning at most once an hour, and logs it at debug level in between. Each new attempt that fails still logs `session failed: …` and `reconnect in Ns`. While the circuit breaker is open, nothing is sent, and you only see `reconnect in Ns`.
 
 When one appliance goes quiet while the connection stays up, and then comes back:
 
@@ -437,6 +437,8 @@ If the name you configured had the appliance's own gateway address in it, the pl
 
 ## Troubleshooting
 
+If you open an issue and paste a log, take out passwords, tokens and anything private first. Paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts.
+
 **1. "NaviLink rejected the email address or password."**
 The plugin has stopped trying on purpose, so that your account doesn't get locked. Sign in to the NaviLink app with the same email and password to check them. Then correct the password in the plugin settings and restart Homebridge.
 
@@ -491,7 +493,7 @@ A NaviLink gateway has no local interface, so the plugin can't do anything about
 
 ## Security
 
-The plugin needs your NaviLink password. It stores the password in the Homebridge configuration file, in plain text, as Homebridge does for every plugin. It never writes the password to the log or to an accessory's cache, and it removes it from anything it prints, by field name and by shape. If a response has a token in it that nobody expected, the plugin removes that too.
+The plugin needs your NaviLink password. It stores the password in the Homebridge configuration file, in plain text, as Homebridge does for every plugin. It never writes the password to the log or to an accessory's cache, and it removes secrets from anything it prints, by field name and by shape. If a response has a token in it that nobody expected, the plugin removes that too.
 
 [SECURITY.md](../SECURITY.md) has the details, including what a raw capture contains and why the fixtures here are pseudonymised.
 

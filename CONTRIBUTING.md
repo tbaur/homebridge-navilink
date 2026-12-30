@@ -11,7 +11,7 @@ npm run build
 node scripts/capture-fixture.js --redact
 ```
 
-The [supported devices table](docs/README-DETAILED.md#supported-devices) is confirmed on an NCB-240E, and by a user on an NHW700-199AE. For the other families, the plugin uses the same table as the NaviLink app, but nobody has confirmed them. With a capture from one of those, we can.
+The [supported devices table](docs/README-DETAILED.md#supported-devices) is confirmed on an NCB-240E, and by a user on an NHW700-199AE. For the other families, the plugin uses the same table as the NaviLink app, but nobody has confirmed them. With a capture from one of those, we can confirm it. Read the capture before you post it. [Reporting a bug](scripts/README.md#reporting-a-bug) says what's still in it.
 
 ## Getting Started
 
@@ -112,7 +112,7 @@ Please use the GitHub issue template, and include:
 - What you expected, and what happened instead
 - The log lines around the problem, and the output of `node scripts/capture-fixture.js --redact`
 
-**Never paste your NaviLink email, password, or anything from a sign-in response.** The tokens in that response are live credentials for your account and for AWS IoT.
+**Never paste your NaviLink email, password, or anything from a sign-in response.** The tokens in that response are live credentials for your account and for AWS IoT. Read the log before you paste it, and take out anything private. Paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts.
 
 ## Feature Requests
 

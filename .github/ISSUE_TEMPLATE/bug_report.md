@@ -36,7 +36,7 @@ What happened instead?
 
 ## Logs
 
-Run Homebridge in debug mode (`homebridge -D`), and include the lines from startup and everything around the problem. The log has the names of your appliances in it, so read it before you paste it.
+Run Homebridge in debug mode (`homebridge -D`), and include the lines from startup and everything around the problem. Paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts. Take out passwords, tokens and anything private first. The log has the names of your appliances in it and, in debug mode, part of your email address.
 
 <details>
 <summary>Click to expand logs</summary>
@@ -55,7 +55,7 @@ If the problem is about a temperature, a setpoint or a missing accessory, the st
 node scripts/capture-fixture.js --redact
 ```
 
-That prints a `channelinfo` and `channelstatus` pair. Passwords and tokens are removed, each MAC address is cut to its last four characters, and the readings stay as they are. Read it before you paste it. Please paste all of it, not only the parts that look important, because the field that explains the problem is usually one that nobody thought to copy.
+That prints a `channelinfo` and `channelstatus` pair. Passwords and tokens are removed, and each gateway's MAC address is cut to its last four characters. Everything else stays as it is: the readings, but also your account's sequence numbers and the time of the capture, if they're in the frame. So read it before you paste it, and take out anything that you don't want to be public. Please paste all the rest, not only the parts that look important, because the field that explains the problem is usually one that nobody thought to copy.
 
 ## Additional Context
 Anything else that could help. If the NaviLink app shows something different from HomeKit, tell us what the app shows.

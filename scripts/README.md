@@ -32,7 +32,9 @@ node scripts/pseudonymise.js --in tests/fixtures --check
 node scripts/capture-fixture.js --redact
 ```
 
-This prints both frames. Passwords and tokens are removed, each MAC address is cut to its last four characters, and nothing else is changed. That last part matters: the field that explains a problem is usually one that nobody thought to copy by hand. So paste all of it, not only a part.
+This prints both frames. Passwords and tokens are removed, each gateway's MAC address is cut to its last four characters, and nothing else is changed. That last part matters: the field that explains a problem is usually one that nobody thought to copy by hand. So paste all of it, not only a part.
+
+It also means that your account's sequence numbers and the time of the capture are still there, if they're in the frame. If you don't want them to be public, take out only those by hand.
 
 Read it before you paste it. The redaction is good, but it's not a guarantee.
 
@@ -73,6 +75,8 @@ Replace each value with one of the same kind: a MAC with a MAC, a six-digit sequ
 ### Read the audit
 
 At the end, the script lists every MAC, email address, JWT and AWS key that's still in the output. It fails if one of the values in your map is still there. Only you can tell whether the other values on the list are made up, so read the list. Don't rely on the exit code alone.
+
+The list can't show you a name, a sequence number or the time of the capture, because the script doesn't recognise those. Put the names and sequence numbers in your map, and replace the time by hand. The [fixtures page](../tests/fixtures/README.md#the-values-that-were-replaced) explains how.
 
 The script checks the *output*. It doesn't go by the list of fields it was told about, and that difference matters. A NaviLink frame has the gateway MAC in it twice, in two spellings: once in `response.macAddress`, and again inside `clientID` and both topic strings. If you only replace it by field name, you miss the second one. `tests/unit/fixtures.test.ts` fails the build if there's a MAC anywhere in `tests/fixtures/` that isn't the documented example.
 
