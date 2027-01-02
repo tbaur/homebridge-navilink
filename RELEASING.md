@@ -88,11 +88,11 @@ Dependabot titles runtime bumps `fix:` and development bumps `chore:` (see `.git
 
 - **Publishing** uses npm Trusted Publishing (OIDC), so there's no `NPM_TOKEN`. On npmjs.com, the package is linked to this repo's `release.yml`, under Settings → Trusted Publisher. You don't have to do this again for each release.
 - **Actions may create pull requests** (Settings → Actions → General → Workflow permissions). Without it, release-please makes the branch but can't open the PR.
-- **`main` is protected** by the repository ruleset `main branch` (Settings → Rules → Rulesets).
-  - A PR is required (0 approvals), history stays linear, force-pushes and deletions are blocked, and six checks from GitHub Actions must pass before a PR can merge: `test (22.x)`, `test (24.x)`, `test (26.x)`, `security`, `secrets` and `scan-pr / osv-scan`.
+- **`main` is protected** by the repository ruleset `main` (Settings → Rules → Rulesets).
+  - A PR is required (0 approvals), history stays linear, force-pushes and deletions are blocked, and two checks from GitHub Actions must pass before a PR can merge: `Tests passed` and `scan-pr / osv-scan`. `Tests passed` is green only when the whole `test` matrix, `security` and `secrets` are.
   - The branch also has to be up to date with `main`. If `main` has moved, run `gh pr update-branch <PR>` and wait for the checks again.
   - Nobody is on the bypass list, so not even the maintainer can merge past a red check.
-  - If you rename one of those jobs, update the ruleset at the same time, or every PR waits for a check that never comes.
+  - If you rename `Tests passed` or the job of the OSV scan, update the ruleset at the same time, or every PR waits for a check that never comes. If you add a job to `test.yml` that has to pass, add it to the `needs` of `tests-passed`.
   - OSV-Scanner also runs on every push to `main`, so an alert that's been fixed closes when you merge.
   - Release starts on a push to `main` too. The `build` and `verify` jobs run the runtime audit, build, lint and tests before `publish` starts, so nothing reaches npm untested.
 
